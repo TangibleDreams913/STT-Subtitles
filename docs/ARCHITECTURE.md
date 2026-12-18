@@ -2,7 +2,7 @@
 
 > 更新：2026-12-19 · 需求见 [REQUIREMENTS.md](REQUIREMENTS.md) · 路线图见 [ROADMAP.md](ROADMAP.md)
 >
-> **现状**：阶段 0 的框架（Qt 6/QML 壳 + Python sidecar 握手桥）已实现并验证；**阶段 B 尚未开始**。
+> **现状**：阶段 0 的框架（Qt 6/QML 壳 + Python sidecar 握手桥）已实现并验证；阶段 B 的实时抓音与双引擎对比已完成，**等待用户选定引擎，阶段 C 尚未开始**。阶段 B 的正式结论见 [STT_ENGINE_COMPARISON.md](STT_ENGINE_COMPARISON.md)。
 > 文中标注「计划」的组件/协议/界面均未实现，不是当前代码的一部分。
 
 ## 1. 产品链路（目标）
@@ -34,13 +34,13 @@
 | 计算层 | Python sidecar（项目 `.venv`） | faster-whisper / sherpa-onnx / 音频库生态在 Python；避免另装 CUDA Toolkit |
 | 抓音位置 | 首选 Python sidecar 的 WASAPI loopback（`soundcard`，已在本机枚举到 7 个 loopback 设备） | 音频直接进入识别进程，不跨进程搬 PCM；若不稳定，备选 `PyAudioWPatch` 或 C++ 原生 WASAPI，协议/UI 不受影响 |
 | 进程间通信 | 现有 v1 JSON-lines 继续做控制/事件通道 | 若未来需要大量 PCM 跨进程，再评估专用二进制通道；首选方案不需要 |
-| 实时识别引擎 | **待定**：faster-whisper + VAD 准实时 vs sherpa-onnx 原生流式 | 阶段 B 用同条件实测对比后由用户选型；`large-v3-turbo` 与一个流式中英双语模型 |
+| 实时识别引擎 | **阶段 B 推荐 Whisper，待用户选型**：faster-whisper + VAD 准实时 vs sherpa-onnx 原生流式 | 阶段 B 实测：Whisper 准确率/延迟/多语言更优；sherpa 纯 CPU、更省资源但准确率较低。详见 [STT_ENGINE_COMPARISON.md](STT_ENGINE_COMPARISON.md) |
 | 翻译 | 先 Ollama 本地大模型；本地专用引擎预留 | 只翻译 final 片段；原文先出、译文异步；不阻塞识别 |
 | 语言 | 识别语言、翻译目标都可切换；**多语言可扩展，不只中英** | 首版先验收中↔英；模型/协议/设置不写死中英 |
 | UI | 悬浮窗 + 控制/设置窗口；视觉与配色由用户决定 | 当前 `qml/Main.qml`、`Theme.qml` 仅中性占位 |
 | 旧文件转写路线 | 暂缓 | 现有框架保留；批量/编辑/导出不再作为首版目标 |
 
-## 3. 当前已实现（阶段 0 框架）
+## 3. 当前已实现（阶段 0 框架 + 阶段 B 实验）
 
 ### 3.1 组件
 
@@ -65,6 +65,7 @@
 - 当前 sidecar 只用标准库；**没有**音频、识别、翻译、持久化代码。
 - 当前 QML 只显示标题、占位说明、sidecar 状态与 pong；**还不是**实时字幕界面。
 - 现有测试：pytest 8 项（真实子进程协议）、Qt Test 1 项（行解析）、`--smoke-test`、开窗/关窗生命周期。
+- 阶段 B 的实时能力在 `experiments/` 中验证（`PyAudioWPatch` loopback → 16k → faster-whisper VAD 或 sherpa-onnx 流式 → partial/final 事件）；尚未接入正式 sidecar/QML。安全规则：仅允许 `扬声器 (2- Realtek(R) Audio)` 耳机端点。详见 [experiments/README.md](../experiments/README.md)。
 
 ### 3.2 当前生命周期
 
@@ -140,14 +141,14 @@ STT Subtitles/
 ├─ qml/theme/Theme.qml       中性 token 占位（最终由用户定）
 ├─ qml/Overlay.qml           计划（阶段 E）
 ├─ backend/stt_worker/       现有协议；阶段 C/D 新增音频、识别、翻译等模块
-├─ experiments/              计划（阶段 B）：抓音探针、双引擎脚本、样音与评测
+├─ experiments/              阶段 B：抓音探针、双引擎脚本、样音与评测（实际存在）
 ├─ data/models/              计划：模型缓存（gitignore）
 ├─ docs/
 │  ├─ REQUIREMENTS.md        需求基线（本版）
 │  ├─ ARCHITECTURE.md        本文
 │  ├─ IPC_PROTOCOL.md        协议 v1 + 计划中的实时扩展
 │  ├─ ROADMAP.md             阶段与决策
-│  └─ STT_ENGINE_COMPARISON.md  计划（阶段 B 产出）
+│  └─ STT_ENGINE_COMPARISON.md  阶段 B 实测报告（实际存在）
 ├─ scripts/build.ps1, run.ps1  现有构建/运行脚本（保留）
 └─ tests/, backend/tests/    现有测试（保留、扩展）
 ```

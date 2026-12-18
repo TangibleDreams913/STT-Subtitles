@@ -1,7 +1,7 @@
 # 路线图 — 实时系统音频悬浮字幕
 
 > 更新：2026-12-19（方向修订后）
-> 当前状态：**阶段 0「框架」已完成；阶段 A「需求基线」已完成；阶段 B 尚未开始。**
+> 当前状态：**阶段 0「框架」、阶段 A「需求基线」、阶段 B「抓音与双引擎实测对比」已完成；等待用户选定引擎，阶段 C 尚未开始。**
 > 需求依据见 [REQUIREMENTS.md](REQUIREMENTS.md)。每个阶段都需项目所有者批准后实施。
 
 ## 方向
@@ -16,30 +16,23 @@
 |---|---|---|---|
 | 0 · 框架 | 已完成 | Qt 6/QML 工程、sidecar 握手桥、测试、中性 UI 壳 | 构建、pytest 8、ctest 1/1、smoke 通过（见 README） |
 | A · 需求基线 | 已完成 | `REQUIREMENTS.md`；README / ROADMAP / ARCHITECTURE / IPC 说明改写为实时方向 | 文档一致、现有测试仍全绿、文档提交 |
-| B · 引擎对比验证 | **下一步，未开始** | 环回抓音验证；faster-whisper 准实时 vs sherpa-onnx 流式 | 对比报告 + 用户选型 |
+| B · 引擎对比验证 | **已完成** | 环回抓音验证；faster-whisper 准实时 vs sherpa-onnx 流式 | 对比报告已出，推荐 Whisper；**待用户选型** |
 | C · 实时核心管线 | 未开始 | 音频采集/缓冲/VAD/识别/字幕稳定/会话 | 无 UI 控制台实时字幕跑通，延迟/稳定性达标 |
 | D · 实时翻译 | 未开始 | Ollama 中英互译、目标语言切换、异步译文 | 原文先出、译文后补；双语对齐；Ollama 故障降级 |
 | E · 悬浮窗 + 控制/设置 UI | 未开始 | 按用户设计实现悬浮窗与主窗口 | 置顶/拖动/锁定穿透/外观设置/端到端验收 |
 | F · 安装包 | 未开始 | Inno Setup 等（待申请） | 安装→冷启动→转写/翻译→卸载 |
 
-## 阶段 B — 技术验证与两条识别路线对比（下一步）
+## 阶段 B — 技术验证与两条识别路线对比（已完成）
 
-**目标**：用同一段真实系统播放声音比较两条本地路线，按数据决定正式引擎；本阶段不改正式 UI/协议。
+**结果**：两条路线都跑通“耳机播放 → WASAPI loopback 抓音 → 实时字幕事件”；详见 [STT_ENGINE_COMPARISON.md](STT_ENGINE_COMPARISON.md)。
 
-1. **依赖与模型**（项目 `.venv`，不改系统 Python）
-   - `uv add numpy soundcard soundfile faster-whisper sherpa-onnx jiwer nvidia-cublas-cu12 nvidia-cudnn-cu12`（最终以实际兼容组合为准）
-   - 下载 `large-v3-turbo`（约 1.6GB）到 `data/models/`；再下载一个 sherpa-onnx 官方流式中英双语 Zipformer/Paraformer 模型（候选在验证时确认）
-   - 网络受限时走 `hf-mirror` / 官方镜像；记录来源与版本
-2. **样音与抓音验证**
-   - `experiments/make_tts_samples.ps1`：本机 SAPI（Huihui / Zira）生成中文含英文词（30–60 秒）、英文（约 30 秒）及参考文本
-   - `experiments/capture_probe.py`：列出 loopback 设备；对默认设备与至少一个非默认设备录音 5–10 秒，保存 WAV；确认非静音、时长正确、离线基线转写对得上参考文本
-3. **路线 A — faster-whisper 准实时**：`experiments/asr_whisper_stream.py`；loopback → 16k 单声道 → Silero VAD/端点 → 滚动窗口识别 → `large-v3-turbo`（GPU float16，记录 CPU 回退）；输出 partial/final 候选
-4. **路线 B — sherpa-onnx 原生流式**：`experiments/asr_sherpa_stream.py`；同一路音频喂流式中英模型，输出 partial/final；记录端点策略
-5. **同条件对比**：首个可见文字延迟、最终字幕延迟（p50/p95）、中文 CER / 英文 WER、重复/闪烁/截断、显存/CPU/内存、连续运行稳定性
-6. **产出**：`docs/STT_ENGINE_COMPARISON.md`（方法、原始数据、推荐引擎与参数、风险）；**停下由用户选型**
-
-**建议门槛（待报告确认）**：稳定字幕 ≤ 3 秒、部分结果尽量 ≤ 1.5 秒；准确率/延迟取舍看实测（用户已选“看实测再定”）。  
-**风险**：模型/依赖下载与网络；CUDA/cuDNN 组合；环回抓音格式/静音；VAD 切句带来的延迟与准确率波动；partial 闪烁。
+- **Whisper**（`large-v3-turbo` + Silero VAD 分段/滚动 partial，GPU）：中文 CER **4.6% / 2.3%**（模拟 / 真实环路），英文 WER **2.7%**；final 平均延迟 **0.88–0.95s**，首个 partial **0.51–0.56s**；RSS 749–772MB，RTF 0.21–0.23，显存增量约 1.9GB。
+- **sherpa multi2025**（原生流式 Zipformer，CPU 4 线程）：中文 CER **20.0% / 18.3%**，英文 WER **13.7%**；final 平均延迟 **1.32–1.37s**，首个 partial **0.62–0.78s**；RSS 460–486MB，RTF 0.06–0.07；模型不含韩语。
+- 旧 `bilingual2023` 因严重重复（中文 CER 41.1%）淘汰。
+- **建议**：阶段 C 默认采用 Whisper 路线；sherpa 可作为无 GPU 时的降级/备选。**等待用户选型。**
+- 实验代码在 `experiments/`；样音、模型、运行日志与原始指标在 `data/`（gitignore）。依赖与复现见 [experiments/README.md](../experiments/README.md)。
+- **测试音频安全**：所有实验只使用 `扬声器 (2- Realtek(R) Audio)` 耳机端点；禁止 EDIFIER M25 等其它输出。早期一次 7 秒误播在用户提醒后已改为精确白名单。
+- 本轮未做：翻译、悬浮窗、10 分钟以上稳定性、日语/韩语样音、噪声/会议素材（留阶段 C/E 验证）。样本为清晰的 SAPI TTS，单次运行。
 
 ## 阶段 C — 实时核心管线
 
@@ -75,9 +68,9 @@
 ## 多语言路线（正式需求）
 
 - 识别语言与翻译目标都不能写死为中/英：设置与协议使用可扩展语言列表；识别语言可选“自动”或手动指定。
-- 首版先以中↔英验收（已有 TTS 样音）；候选扩展语言包括日语、韩语、西班牙语、法语、德语等（**具体首批清单与验收顺序待用户确认**）。
+- 首版先以中↔英验收（已有 TTS 样音）；**用户已选日语、韩语为优先扩展语言**；其他候选包括西班牙语、法语、德语等（具体验收顺序待确认）。
 - 各引擎对语言的支持不同（例如某些流式模型仅中英；Ollama 可处理多语言翻译）；阶段 B/C 选型时应把扩展语言的可行性纳入评估，避免后续被单一模型锁死。
-- 多语言样音与识别质量验证放在 C/D 阶段按清单补充。
+- 阶段 B 的实测只覆盖中英；Whisper 单一多语言模型更利于日/韩扩展，sherpa multi2025 不含韩语。日/韩样音与识别质量验证放在 C/D 阶段补充。
 
 ## 暂缓（旧路线）
 
@@ -87,8 +80,8 @@
 
 ## 待用户决定
 
-1. 阶段 B 对比后选哪条识别路线（看报告数据）。
-2. 多语言首批扩展清单与顺序；首版是否在中英之外先验收至少一种。
+1. 阶段 B 已推荐 Whisper；请确认阶段 C 的默认引擎（Whisper / sherpa；或 Whisper 默认 + 评估 sherpa 降级）。
+2. 日语、韩语已选为优先扩展语言；是否在阶段 C/D 先补日/韩样音验证。
 3. 本地专用翻译引擎的最终选型（Argos / NLLB / opus-mt / 其他）。
 4. 悬浮窗与设置窗口的 UI/配色/布局（阶段 E 前）；当前为中性占位。
 5. 阶段 F 的安装包工具（Inno Setup 是否可安装）与模型分发方式。
