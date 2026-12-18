@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 import "theme"
+import "components"
 
 ApplicationWindow {
     id: root
@@ -13,169 +14,258 @@ ApplicationWindow {
     minimumHeight: theme.windowMinHeight
     visible: true
     title: qsTr("STT Subtitles")
-    color: theme.background
+    color: theme.backgroundTop
 
     property Theme theme: Theme {}
+    property int currentTab: 0
     readonly property bool sidecarReady: worker.sidecarState === "ready"
+    readonly property string currentTitle: currentTab >= 0 && currentTab < navModel.count
+                                           ? navModel.get(currentTab).title : ""
 
     function stateLabel(state) {
         if (state === "ready")
-            return qsTr("本地引擎已连接")
+            return qsTr("语音识别已就绪")
         if (state === "starting")
-            return qsTr("正在连接本地引擎…")
+            return qsTr("正在准备语音识别…")
         if (state === "failed")
-            return qsTr("本地引擎连接失败")
-        return qsTr("本地引擎未启动")
+            return qsTr("语音识别暂不可用")
+        return qsTr("语音识别未启动")
+    }
+
+    function pageSource(tab) {
+        if (tab === 1)
+            return "pages/HistoryPage.qml"
+        if (tab === 2)
+            return "pages/SettingsPage.qml"
+        return "pages/LivePage.qml"
+    }
+
+    Component.onCompleted: {
+        var args = Qt.application.arguments || []
+        var i = args.indexOf("--ui-tab")
+        if (i >= 0 && i + 1 < args.length) {
+            var tab = parseInt(args[i + 1])
+            if (tab >= 0 && tab < navModel.count)
+                currentTab = tab
+        }
+    }
+
+    ListModel {
+        id: navModel
+        ListElement { title: "实时字幕"; iconKind: "live" }
+        ListElement { title: "历史记录"; iconKind: "history" }
+        ListElement { title: "设置"; iconKind: "settings" }
     }
 
     Rectangle {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 2 * theme.spacingXL, 720)
-        height: cardColumn.implicitHeight + 2 * theme.spacingXL
-        radius: theme.radiusMedium
-        color: theme.surface
-        border.width: 1
-        border.color: theme.border
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: root.theme.backgroundTop }
+            GradientStop { position: 1.0; color: root.theme.backgroundBottom }
+        }
+    }
 
-        ColumnLayout {
-            id: cardColumn
-            anchors.fill: parent
-            anchors.margins: theme.spacingXL
-            spacing: theme.spacingM
+    Row {
+        anchors.fill: parent
+        spacing: 0
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: theme.spacingM
+        Rectangle {
+            id: sidebar
+            width: root.theme.sidebarWidth
+            height: parent.height
+            color: root.theme.bar
+
+            Rectangle {
+                width: 1
+                height: parent.height
+                anchors.right: parent.right
+                color: root.theme.barBorderColor
+            }
+
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 15
+                anchors.rightMargin: 15
+                anchors.topMargin: 18
+                spacing: 0
+
+                Item {
+                    width: parent.width
+                    height: 64
+
+                    Rectangle {
+                        width: 38
+                        height: 38
+                        radius: 10
+                        color: root.theme.accent
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "ST"
+                            color: root.theme.accentText
+                            font.family: root.theme.fontFamily
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+                    }
+
+                    Column {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 58
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+
+                        Text {
+                            text: "STT Subtitles"
+                            color: root.theme.text
+                            font.family: root.theme.fontFamily
+                            font.pixelSize: 21
+                            font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            text: qsTr("本地实时字幕")
+                            color: root.theme.mutedText
+                            font.family: root.theme.fontFamily
+                            font.pixelSize: 11
+                            font.letterSpacing: 1
+                        }
+                    }
+                }
 
                 Rectangle {
-                    width: 30
-                    height: 30
-                    radius: theme.radiusSmall
-                    color: theme.accent
+                    width: parent.width
+                    height: 1
+                    color: root.theme.barBorderColor
+                }
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: "ST"
-                        color: theme.accentText
-                        font.family: theme.fontFamily
-                        font.pixelSize: theme.fontSizeCaption
-                        font.bold: true
+                Item { width: 1; height: 16 }
+
+                Column {
+                    id: navColumn
+                    width: parent.width
+                    spacing: 8
+
+                    Repeater {
+                        model: navModel
+
+                        delegate: SidebarButton {
+                            width: navColumn.width
+                            height: 48
+                            text: model.title
+                            iconKind: model.iconKind
+                            theme: root.theme
+                            highlighted: root.currentTab === index
+                            onClicked: root.currentTab = index
+                        }
                     }
-                }
-
-                Text {
-                    text: "STT Subtitles"
-                    color: theme.text
-                    font.family: theme.fontFamily
-                    font.pixelSize: theme.fontSizeTitle
-                    font.weight: Font.DemiBold
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: qsTr("框架骨架")
-                    color: theme.mutedText
-                    font.family: theme.fontFamily
-                    font.pixelSize: theme.fontSizeCaption
                 }
             }
 
             Rectangle {
-                Layout.fillWidth: true
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                anchors.bottomMargin: 58
                 height: 1
-                color: theme.divider
+                color: root.theme.barBorderColor
             }
 
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("界面与配色待设计。当前仅验证桌面壳、主题占位与本地引擎连接。")
-                color: theme.secondaryText
-                font.family: theme.fontFamily
-                font.pixelSize: theme.fontSizeBody
-                wrapMode: Text.WordWrap
-                lineHeight: 1.4
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 22
+                anchors.rightMargin: 18
+                anchors.bottomMargin: 20
+                spacing: 7
+
+                Row {
+                    spacing: 8
+
+                    Rectangle {
+                        width: 8
+                        height: 8
+                        radius: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: root.sidecarReady
+                               ? root.theme.success
+                               : (worker.sidecarState === "failed" ? root.theme.danger : root.theme.warning)
+                    }
+
+                    Text {
+                        text: root.stateLabel(worker.sidecarState)
+                        color: root.theme.secondaryText
+                        font.family: root.theme.fontFamily
+                        font.pixelSize: 12
+                    }
+                }
+
             }
+        }
+
+        Column {
+            width: parent.width - sidebar.width
+            height: parent.height
+            spacing: 0
 
             Rectangle {
-                Layout.fillWidth: true
-                Layout.topMargin: theme.spacingS
-                implicitHeight: statusColumn.implicitHeight + 2 * theme.spacingM
-                radius: theme.radiusSmall
-                color: theme.surfaceMuted
-                border.width: 1
-                border.color: theme.border
+                id: topbar
+                width: parent.width
+                height: root.theme.topbarHeight
+                color: root.theme.bar
 
-                ColumnLayout {
-                    id: statusColumn
-                    anchors.fill: parent
-                    anchors.margins: theme.spacingM
-                    spacing: theme.spacingS
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: root.theme.spacingL
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.currentTitle
+                    color: root.theme.text
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: root.theme.topbarTitleSize
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 4
+                }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: theme.spacingS
-
-                        Rectangle {
-                            width: 8
-                            height: 8
-                            radius: 4
-                            color: root.sidecarReady
-                                   ? theme.success
-                                   : (worker.sidecarState === "failed" ? theme.danger : theme.warning)
-                        }
-
-                        Text {
-                            text: root.stateLabel(worker.sidecarState)
-                            color: theme.text
-                            font.family: theme.fontFamily
-                            font.pixelSize: theme.fontSizeSubtitle
-                            font.weight: Font.Medium
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        Text {
-                            visible: root.sidecarReady
-                            text: qsTr("worker %1 · 协议 v%2")
-                                      .arg(worker.workerVersion)
-                                      .arg(worker.protocolVersion)
-                            color: theme.mutedText
-                            font.family: theme.fontFamily
-                            font.pixelSize: theme.fontSizeCaption
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: root.sidecarReady
-                        text: worker.lastPong
-                        color: theme.secondaryText
-                        font.family: theme.fontFamily
-                        font.pixelSize: theme.fontSizeCaption
-                        wrapMode: Text.WrapAnywhere
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: worker.sidecarState === "failed"
-                        text: worker.lastError
-                        color: theme.text
-                        font.family: theme.fontFamily
-                        font.pixelSize: theme.fontSizeBody
-                        wrapMode: Text.WordWrap
-                    }
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    anchors.bottom: parent.bottom
+                    color: root.theme.barBorderColor
                 }
             }
 
-            Text {
-                Layout.fillWidth: true
-                Layout.topMargin: theme.spacingS
-                text: qsTr("后续：任务队列 · 识别 · 翻译 · 字幕编辑 · 导出")
-                color: theme.mutedText
-                font.family: theme.fontFamily
-                font.pixelSize: theme.fontSizeCaption
-                horizontalAlignment: Text.AlignHCenter
+            Item {
+                width: parent.width
+                height: parent.height - topbar.height
+
+                Loader {
+                    id: pageLoader
+                    anchors.fill: parent
+                    asynchronous: true
+                    source: root.pageSource(root.currentTab)
+                    opacity: status === Loader.Ready ? 1.0 : 0.0
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: pageLoader.status === Loader.Loading
+                    text: qsTr("正在加载页面…")
+                    color: root.theme.mutedText
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: 13
+                }
             }
         }
     }

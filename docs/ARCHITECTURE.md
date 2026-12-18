@@ -97,8 +97,8 @@
   - `--realtime-probe --language zh --seconds 58`：开发用 C++ 事件探针；仅接受 `扬声器 (2- Realtek(R) Audio)` 端点，`session.start`→打印事件→到时间 stop→`REALTIME_PROBE_OK finals=… partials=…`。播放由 `experiments/play_fixture.py` 驱动。非正式产品 UI。
   - 默认：加载中性 QML 主窗口（未接实时功能）。
   - `--screenshot`：开发截图。
-- **QML**：`qml/Main.qml`、`qml/theme/Theme.qml` 仍是阶段 0 中性占位；阶段 E 才改造为控制/设置窗口并新增 `Overlay.qml`。最终配色/布局由用户决定。
-- **typed bridge / QML 实时绑定**：留到阶段 E；当前仅 C++ probe 验证事件通路。
+- **QML（UI 试验版）**：按用户要求先暂停后续阶段，参照 TrashGo 改成 `qml/Main.qml` 的侧边栏（240px）+ 顶部栏（80px）+ `Loader` 异步动态加载页面；新增 `qml/components/{SidebarButton,NavIcon,WaveMark}.qml` 与 `qml/pages/{LivePage,HistoryPage,SettingsPage}.qml`。页面为静态视觉稿：参考 GarbagePage 的半透明卡片 + 主渐变 + 内嵌面板层次，只放用户向内容，不显示 worker/协议/引擎/页面文件名等工程信息；侧栏底部只留语音识别就绪状态。配色仍为中性 `Theme.qml` token；最终视觉由用户决定。尚未加 TrashGo 的 ripple/Toast/自定义字体/主题切换；实时控制与设置尚未接入。
+- **typed bridge / QML 实时绑定**：留到后续 UI 阶段；当前仅 C++ probe 验证事件通路，主窗口还未接实时会话。
 
 ## 5. 阶段 B 实验（保留）
 
@@ -109,7 +109,8 @@
 ```text
 STT Subtitles/
 ├─ src/main.cpp, src/worker/*          C++ bridge + probe
-├─ qml/Main.qml, qml/theme/Theme.qml   中性占位（阶段 E 改造）
+├─ qml/Main.qml, qml/theme/Theme.qml   UI 试验：侧栏/顶栏/Loader + 中性 token
+├─ qml/components, qml/pages           SidebarButton/NavIcon/WaveMark + 三个用户向静态页面
 ├─ backend/stt_worker/                 已实现：audio, asr_whisper, session, languages,
 │                                      cuda_runtime, protocol, worker, __main__
 ├─ backend/tests/                      pytest 29 项（含阶段 C 新测试）

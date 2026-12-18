@@ -40,6 +40,12 @@ target_link_libraries(STTSubtitles PRIVATE
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS "Main.qml")
 set_source_files_properties(qml/theme/Theme.qml PROPERTIES QT_RESOURCE_ALIAS "theme/Theme.qml")
+set_source_files_properties(qml/components/NavIcon.qml PROPERTIES QT_RESOURCE_ALIAS "components/NavIcon.qml")
+set_source_files_properties(qml/components/SidebarButton.qml PROPERTIES QT_RESOURCE_ALIAS "components/SidebarButton.qml")
+set_source_files_properties(qml/components/WaveMark.qml PROPERTIES QT_RESOURCE_ALIAS "components/WaveMark.qml")
+set_source_files_properties(qml/pages/LivePage.qml PROPERTIES QT_RESOURCE_ALIAS "pages/LivePage.qml")
+set_source_files_properties(qml/pages/HistoryPage.qml PROPERTIES QT_RESOURCE_ALIAS "pages/HistoryPage.qml")
+set_source_files_properties(qml/pages/SettingsPage.qml PROPERTIES QT_RESOURCE_ALIAS "pages/SettingsPage.qml")
 
 qt_add_qml_module(STTSubtitles
     URI SttSubtitles
@@ -47,6 +53,12 @@ qt_add_qml_module(STTSubtitles
     QML_FILES
         qml/Main.qml
         qml/theme/Theme.qml
+        qml/components/NavIcon.qml
+        qml/components/SidebarButton.qml
+        qml/components/WaveMark.qml
+        qml/pages/LivePage.qml
+        qml/pages/HistoryPage.qml
+        qml/pages/SettingsPage.qml
 )
 
 include(CTest)

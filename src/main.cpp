@@ -9,6 +9,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QQuickStyle>
 #include <QTimer>
 
 #include <cstdio>
@@ -254,6 +255,9 @@ int runRealtimeProbe(QGuiApplication &app, WorkerClient &worker, const QStringLi
 
 int main(int argc, char *argv[])
 {
+    // SidebarButton customises Button's background/contentItem; the Windows
+    // native Controls style does not allow that. Use the non-native Basic style.
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("STT Subtitles"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));

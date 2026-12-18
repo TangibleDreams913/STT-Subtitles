@@ -21,6 +21,9 @@ CMakeUserPresets.json
 /models/
 *.log
 
+# Owner-only local notes (not published)
+/notes/
+
 # OS
 Thumbs.db
 Desktop.ini

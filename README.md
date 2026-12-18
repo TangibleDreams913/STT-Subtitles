@@ -4,12 +4,12 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 
 > **方向已于 2026-12-19 修订**：本项目的目标是——实时抓取电脑正在播放的声音，在本机做语音识别，并在置顶悬浮窗中显示字幕；首版包含实时中英双语字幕，语言架构支持扩展到中英之外。此前“把文件批量转成可编辑/可导出字幕”的路线**暂缓**，相关框架代码保留。
 >
-> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」已完成；阶段 D「翻译」尚未开始。识别内核已接入正式 sidecar 并通过无 UI 真实环路验收；QML 界面/悬浮窗/翻译/安装包尚未实现。**
+> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」已完成；阶段 D「翻译」按用户要求暂停。当前先做 UI 试验：仿 TrashGo 的 Loader 动态加载页面 + 侧边栏 + 顶部栏（中性配色）。**
 > 需求基线见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，实测报告见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)，阶段 C 验收见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)。
 
-![阶段 0 的中性 QML 窗口](docs/screenshots/framework-shell.png)
+![UI 试验：侧边栏 + 顶部栏 + Loader 页面](docs/screenshots/ui-sidebar-topbar.png)
 
-*上图仍是阶段 0 的框架占位窗口，不是最终界面；正式 UI 与配色由项目所有者决定。*
+*UI 试验版「实时字幕」页：240px 侧边栏 + 80px 顶部栏 + Loader 异步页面；半透明卡片叠在中性渐变上（参考 GarbagePage 的材质层次），配色是中性占位，最终由你调整。*
 
 ## 目标（修订后）
 
@@ -29,19 +29,41 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 - **正式 sidecar 实时识别（无 UI）**：`audio.listDevices` 枚举 WASAPI loopback 输出设备；`session.start` / `session.stop` 管理单会话；事件 `session.state`、`subtitle.partial`、`subtitle.final`；GPU 优先、CPU 回退；静音不产字且可及时停止；模型常驻复用。
 - **无 UI 验收客户端**：`experiments/realtime_console.py` 启动正式 worker，可选通过耳机播放 TTS 样音并环回抓取，实时打印字幕；已跑通中文与英文。
 - **C++ 探针**：`--realtime-probe --language zh --seconds 58` 经正式 `WorkerClient` 收到会话与字幕事件（只允许耳机端点）；QML/typed 绑定留到阶段 E。
-- 原生 Qt 6/QML 主窗口仍显示阶段 0 中性占位内容与 sidecar 连接状态（1100×720）。
+- **UI 试验版（Loader 动态加载）**：主窗口改为侧边栏（实时字幕/历史记录/设置）+ 顶部栏 + `Loader` 异步页面；三个页面是用户向的静态视觉稿，切换时顶栏标题与侧栏高亮联动；侧栏底部只显示语音识别就绪状态。
 - 开发用 `--smoke-test`、`--screenshot <path>`；`run.ps1` 构建/启动链路不变。
 - 自动化测试：**pytest 29 项**（旧 8 + 阶段 C 新增 21）、Qt Test 1 项；真实环路/静音/重启/错误/10 分钟 soak 见验收文档。
 
-**还没有**：Ollama 翻译、悬浮字幕窗、控制/设置界面、设置持久化、安装包；QML 还未接实时会话。
+**还没有**：Ollama 翻译、悬浮字幕窗、正式控制/设置界面（当前只是占位页）、设置持久化、安装包；QML 还未接实时会话。
 
 此前文件工作流的“拖拽上传、批量队列、字幕编辑、SRT/VTT 导出、历史记录”也不在当前版本中（暂缓）。
+
+## UI 试验版：Loader 动态加载 + 侧边栏 + 顶部栏
+
+参照 `F:\TrashGo\TrashGo` 的整体结构重新搭了 `qml/Main.qml`，但**只借鉴结构与交互思路，不复制素材/字体/代码**：
+
+- **布局**：1280×810（最小 1080×680）；240px 侧边栏 + 80px 顶部栏 + Loader 页面区；中性渐变背景 + 半透明 bar 与卡片（参考 GarbagePage 的 `theme.card` / `borderColor` / 内嵌面板层次）。
+- **侧边栏**：品牌区（ST 徽标 + STT Subtitles + “本地实时字幕”）、分隔线、3 个导航项（实时字幕 / 历史记录 / 设置）；按钮为圆角 pill，带 hover/press 颜色过渡与 `Behavior` 动画；图标用 Canvas 画成可随 Theme 着色的线性图标（`qml/components/NavIcon.qml`）。
+- **顶部栏**：高度 80，居中大标题（36px、DemiBold、字距 4），标题跟随当前页（实时字幕/历史记录/设置），底部细分隔线。
+- **Loader 动态加载**：`currentTab` → `Loader.source: pageSource(currentTab)`，`asynchronous: true`；切换时页面淡入（140ms）；`pages/LivePage.qml`、`HistoryPage.qml`、`SettingsPage.qml` 为三个独立页面。模仿 TrashGo 的 `Loader` 分页模式，但用数据驱动 navModel + Repeater，便于扩展。
+- **用户向页面内容**（不再是工程自检信息）：
+  - `LivePage`：仿 GarbagePage 的左右两张半透明大卡 + 底部步骤条。左卡是“实时字幕”引导（波形、说明、三个特点标签、语音识别就绪状态）；右卡是“字幕预览”空态（等待声音、说明、柔和的字幕占位条、隐私提示）。
+  - `HistoryPage`：玻璃卡片 + 大号空态（还没有字幕记录）+ 三条柔和的未来列表占位。
+  - `SettingsPage`：仿 SettingItem 的横向设置行（42px 图标块 + 标题 + 说明 + “即将开放”标签），六行：声音来源 / 识别语言 / 实时翻译 / 翻译引擎 / 字幕外观 / 悬浮字幕。
+  - 页面中**不显示** worker、协议、Loader、页面文件名、引擎型号等开发/架构文案；“页面加载中…”仅作为普通的加载提示。
+- **侧栏底部状态**：只保留用户向的“语音识别已就绪 / 正在准备语音识别… / 语音识别暂不可用”，不再显示 worker 版本与协议号。
+- **配色由你决定**：颜色/圆角/字号/间距集中在 `qml/theme/Theme.qml`（新增 `card`、`highOpacityCard`、`highlightedCard`、`borderColor`；以及 bar、navHighlighted、navHover、navPressed、navIcon 等 token）。
+- **当前是静态视觉稿**：侧栏/顶栏/Loader 切换可操作；实时开始/停止、设备与语言选择、设置控件尚未接入，因此页面里没有放假按钮。实时控制与翻译接入后再补交互。
+- **开发用参数**：`--ui-tab 0|1|2` 可打开指定页面（仅截图/调试用）；`--screenshot` 仍可用。
+
+试验截图：`docs/screenshots/ui-sidebar-topbar.png`（实时字幕）、`ui-sidebar-topbar-tab1.png`（历史记录）、`ui-sidebar-topbar-tab2.png`（设置）。
+
+与 TrashGo 相比：本轮已学 **半透明卡片 + 主背景渐变 + 内嵌面板** 的 GarbagePage 材质层次；**暂未照搬** 自定义字体、Logo 图片、点击 ripple 动画、Toast 气泡、主题切换。旧版中性占位截图留作历史：`docs/screenshots/framework-shell.png`。
 
 ## 技术栈
 
 | 层 | 当前 | 计划 |
 |---|---|---|
-| 桌面外壳与界面 | C++20 + Qt 6.10.2（Qt Quick / QML；Qt Quick Controls 2）；QML 仍是中性占位 | 悬浮窗（无边框/置顶/点击穿透）+ 控制/设置窗口；QtMultimedia 已安装，当前未使用 |
+| 桌面外壳与界面 | C++20 + Qt 6.10.2（Qt Quick / QML；`QQuickStyle::setStyle("Basic")`）；UI 试验：侧栏/顶栏/Loader 占位页 | 正式页面与悬浮窗（无边框/置顶/点击穿透）；QtMultimedia 已安装，当前未使用 |
 | 构建 | CMake 3.30.5 + Ninja 1.12.1 + MSVC 2022 x64 | 安装包（阶段 F） |
 | Python sidecar | Python 3.12 + uv；已实现 PyAudioWPatch loopback 采集、Whisper 实时识别、会话管理（`audio/asr_whisper/session/languages`）；阶段 B 实验依赖仍在 `pyproject.toml` | 阶段 D 接入翻译；打包前再拆分生产/实验依赖 |
 | 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1）；`audio.listDevices`、`session.start/stop`、`session.state`、`subtitle.partial/final` 已实现 | 翻译事件（阶段 D），typed QML 绑定（阶段 E） |
@@ -66,8 +88,10 @@ STT Subtitles/
 │     ├─ JsonLineParser.*    增量按行分帧（支持任意分片、CRLF、UTF-8）
 │     └─ WorkerClient.*      QProcess 管理、请求 id/超时、事件、状态属性
 ├─ qml/
-│  ├─ Main.qml               中性骨架窗口（占位；阶段 E 改为控制/设置窗口）
-│  └─ theme/Theme.qml        中性主题 token 占位（等你定配色）
+│  ├─ Main.qml               UI 试验：侧边栏 + 顶部栏 + Loader 动态加载
+│  ├─ theme/Theme.qml        中性主题 token（等你定配色）
+│  ├─ components/            SidebarButton、NavIcon、InfoCard
+│  └─ pages/                 LivePage、HistoryPage、SettingsPage（占位页）
 ├─ backend/
 │  ├─ stt_worker/
 │  │  ├─ __init__.py / __main__.py / protocol.py / worker.py   入口、帧与请求分发
