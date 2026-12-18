@@ -15,6 +15,7 @@ answered in order; events may appear between responses.
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, BinaryIO, Iterator
@@ -30,6 +31,12 @@ class ErrorCode(StrEnum):
     UNKNOWN_METHOD = "unknown_method"
     INVALID_PARAMS = "invalid_params"
     INTERNAL_ERROR = "internal_error"
+    SESSION_BUSY = "session_busy"
+    UNSUPPORTED_LANGUAGE = "unsupported_language"
+    AUDIO_DEVICE_UNAVAILABLE = "audio_device_unavailable"
+    AUDIO_CAPTURE_FAILED = "audio_capture_failed"
+    MODEL_UNAVAILABLE = "model_unavailable"
+    SESSION_STOP_TIMEOUT = "session_stop_timeout"
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,11 +155,18 @@ class JsonLineReader:
 
 
 class JsonLineWriter:
-    """Write and flush protocol frames on a binary stream (normally stdout.buffer)."""
+    """Write and flush protocol frames on a binary stream (normally stdout.buffer).
+
+    Thread-safe: request responses and session events originate from different
+    threads and must never interleave bytes within a frame.
+    """
 
     def __init__(self, stream: BinaryIO) -> None:
         self._stream = stream
+        self._lock = threading.Lock()
 
     def send(self, message: dict[str, Any]) -> None:
-        self._stream.write(encode(message))
-        self._stream.flush()
+        payload = encode(message)
+        with self._lock:
+            self._stream.write(payload)
+            self._stream.flush()

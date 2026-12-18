@@ -1,7 +1,7 @@
 # 路线图 — 实时系统音频悬浮字幕
 
 > 更新：2026-12-19（方向修订后）
-> 当前状态：**阶段 0「框架」、阶段 A「需求基线」、阶段 B「抓音与双引擎实测对比」已完成；等待用户选定引擎，阶段 C 尚未开始。**
+> 当前状态：**阶段 0「框架」、阶段 A「需求基线」、阶段 B「双引擎实测对比」、阶段 C「实时核心管线」已完成；阶段 D 尚未开始。**
 > 需求依据见 [REQUIREMENTS.md](REQUIREMENTS.md)。每个阶段都需项目所有者批准后实施。
 
 ## 方向
@@ -16,9 +16,9 @@
 |---|---|---|---|
 | 0 · 框架 | 已完成 | Qt 6/QML 工程、sidecar 握手桥、测试、中性 UI 壳 | 构建、pytest 8、ctest 1/1、smoke 通过（见 README） |
 | A · 需求基线 | 已完成 | `REQUIREMENTS.md`；README / ROADMAP / ARCHITECTURE / IPC 说明改写为实时方向 | 文档一致、现有测试仍全绿、文档提交 |
-| B · 引擎对比验证 | **已完成** | 环回抓音验证；faster-whisper 准实时 vs sherpa-onnx 流式 | 对比报告已出，推荐 Whisper；**待用户选型** |
-| C · 实时核心管线 | 未开始 | 音频采集/缓冲/VAD/识别/字幕稳定/会话 | 无 UI 控制台实时字幕跑通，延迟/稳定性达标 |
-| D · 实时翻译 | 未开始 | Ollama 中英互译、目标语言切换、异步译文 | 原文先出、译文后补；双语对齐；Ollama 故障降级 |
+| B · 引擎对比验证 | **已完成** | 环回抓音验证；faster-whisper 准实时 vs sherpa-onnx 流式 | 报告与推荐已出；用户已选 Whisper |
+| C · 实时核心管线 | **已完成** | 音频采集/回调缓冲/VAD/识别/字幕事件/会话管理/协议/无 UI 验收 | 控制台真实环路中英文通过；生命周期/错误/静音通过；10 分钟 soak 完成（期间有其它音频活动；RSS 稳定，详见 PHASE_C_VERIFICATION.md） |
+| D · 实时翻译 | **下一步，未开始** | Ollama 中英互译、目标语言切换、异步译文 | 原文先出、译文后补；双语对齐；Ollama 故障降级 |
 | E · 悬浮窗 + 控制/设置 UI | 未开始 | 按用户设计实现悬浮窗与主窗口 | 置顶/拖动/锁定穿透/外观设置/端到端验收 |
 | F · 安装包 | 未开始 | Inno Setup 等（待申请） | 安装→冷启动→转写/翻译→卸载 |
 
@@ -29,17 +29,24 @@
 - **Whisper**（`large-v3-turbo` + Silero VAD 分段/滚动 partial，GPU）：中文 CER **4.6% / 2.3%**（模拟 / 真实环路），英文 WER **2.7%**；final 平均延迟 **0.88–0.95s**，首个 partial **0.51–0.56s**；RSS 749–772MB，RTF 0.21–0.23，显存增量约 1.9GB。
 - **sherpa multi2025**（原生流式 Zipformer，CPU 4 线程）：中文 CER **20.0% / 18.3%**，英文 WER **13.7%**；final 平均延迟 **1.32–1.37s**，首个 partial **0.62–0.78s**；RSS 460–486MB，RTF 0.06–0.07；模型不含韩语。
 - 旧 `bilingual2023` 因严重重复（中文 CER 41.1%）淘汰。
-- **建议**：阶段 C 默认采用 Whisper 路线；sherpa 可作为无 GPU 时的降级/备选。**等待用户选型。**
+- **结果**：用户已选 **Whisper 路线**（阶段 C 已按其实现）；sherpa 保留为实验记录，暂不接入。
 - 实验代码在 `experiments/`；样音、模型、运行日志与原始指标在 `data/`（gitignore）。依赖与复现见 [experiments/README.md](../experiments/README.md)。
 - **测试音频安全**：所有实验只使用 `扬声器 (2- Realtek(R) Audio)` 耳机端点；禁止 EDIFIER M25 等其它输出。早期一次 7 秒误播在用户提醒后已改为精确白名单。
 - 本轮未做：翻译、悬浮窗、10 分钟以上稳定性、日语/韩语样音、噪声/会议素材（留阶段 C/E 验证）。样本为清晰的 SAPI TTS，单次运行。
 
-## 阶段 C — 实时核心管线
+## 阶段 C — 实时核心管线（已完成）
 
-- sidecar 新模块（计划）：环回抓音与设备枚举、16k 重采样、环形缓冲、VAD/端点、识别适配器（按阶段 B 选型）、字幕稳定/去重、会话管理（线程 + 有界队列 + 取消）
-- 协议扩展（先冻结规范再实现）：`audio.listDevices`、`session.start/stop`、`subtitle.partial/final`、`session.state/error`、延迟统计等；`WorkerClient` 增加事件分发与线程安全写入
-- 无 UI 控制台验收：播放中/英文样音，实时输出字幕；静音无幻觉；停止/重启正常；运行 10 分钟稳定；旧测试与新增测试全绿
-- 风险：现有同步分发器需改造成异步会话；长时间环回稳定性；GPU 显存与实时性
+**结果**：正式 sidecar 已具备实时识别会话能力，无 UI 控制台与 C++ 探针均完成真实环路验收；详见 [PHASE_C_VERIFICATION.md](PHASE_C_VERIFICATION.md) 与 [IPC_PROTOCOL.md](IPC_PROTOCOL.md)。
+
+- 新模块：`audio.py`（PyAudioWPatch loopback 回调采集、设备枚举/选择、16k 重采样）、`asr_whisper.py`（`WhisperRuntime` + 带 utteranceId/revision 的 VAD 分段引擎、CUDA→CPU 回退）、`session.py`（单会话状态机/线程/停止/错误映射）、`languages.py`（多语言注册表）、`cuda_runtime.py`（开发期 CUDA DLL 定位）。
+- 协议 v1 增量已实现：`audio.listDevices`、`session.start`、`session.stop`；事件 `session.state`、`subtitle.partial`、`subtitle.final`；线程安全 stdout writer；`session.start` 响应先于会话事件。
+- `capabilities.engines.asr.status = "available"`；语言表 13 项（auto/zh/en/ja/ko/es/fr/de/ru/pt/it/ar/hi）；翻译仍 `planned`。
+- 真实环路：中文（6 finals / 53 partials）与英文（5 finals / 39 partials）经耳机播放 → loopback → 正式 worker → 事件；内容与阶段 B 相当。
+- 静音 8s 无 partial/final；重启复用已加载模型（首次 listening 3.25s → 第二次 0.17s）；`session_busy`、`session_stop_timeout`、`model_unavailable`、`audio_device_unavailable` 等错误路径验证；shutdown during session 干净退出。
+- C++ `--realtime-probe --language zh --seconds 58` 真实环路：收到 `REALTIME_PROBE_OK finals=7 partials=45`；C++ 事件通路验证通过。QML/正式 UI 未改。
+- 关键修复：PyAudioWPatch 阻塞 `read` 在系统完全静音时会一直等待 → 改为**回调 + 有界队列**，`read_chunk` 0.25s 超时返回 `None`，静音时 stop/shutdown 保持响应；会话工厂在开启采集前预加载模型（避免 listening 误报与停止超时）。
+- 测试：pytest 29 项通过（旧 8 + 新 21）；ctest 1/1；build/smoke 通过。
+- 未做：翻译、QML/悬浮窗/设置、安装包、日/韩质量验证；10 分钟 soak 的最终数值见 PHASE_C_VERIFICATION.md。
 
 ## 阶段 D — 实时翻译
 
@@ -80,8 +87,8 @@
 
 ## 待用户决定
 
-1. 阶段 B 已推荐 Whisper；请确认阶段 C 的默认引擎（Whisper / sherpa；或 Whisper 默认 + 评估 sherpa 降级）。
-2. 日语、韩语已选为优先扩展语言；是否在阶段 C/D 先补日/韩样音验证。
+1. 阶段 C 已按你选定的 Whisper 路线完成；阶段 D（实时翻译）待出详细计划并获批后开始。
+2. 日语、韩语已选为优先扩展语言；尚未做样音质量验证，计划在阶段 D 前/中补测（本机无日韩 SAPI 语音，可能用在线 TTS 或你提供的素材）。
 3. 本地专用翻译引擎的最终选型（Argos / NLLB / opus-mt / 其他）。
 4. 悬浮窗与设置窗口的 UI/配色/布局（阶段 E 前）；当前为中性占位。
 5. 阶段 F 的安装包工具（Inno Setup 是否可安装）与模型分发方式。

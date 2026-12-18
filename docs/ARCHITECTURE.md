@@ -1,171 +1,157 @@
-# 架构说明 — 实时悬浮字幕
+# 架构说明 — 实时系统音频悬浮字幕
 
-> 更新：2026-12-19 · 需求见 [REQUIREMENTS.md](REQUIREMENTS.md) · 路线图见 [ROADMAP.md](ROADMAP.md)
+> 更新：2026-12-19 · 需求见 [REQUIREMENTS.md](REQUIREMENTS.md) · 路线图见 [ROADMAP.md](ROADMAP.md) · 验收见 [PHASE_C_VERIFICATION.md](PHASE_C_VERIFICATION.md)
 >
-> **现状**：阶段 0 的框架（Qt 6/QML 壳 + Python sidecar 握手桥）已实现并验证；阶段 B 的实时抓音与双引擎对比已完成，**等待用户选定引擎，阶段 C 尚未开始**。阶段 B 的正式结论见 [STT_ENGINE_COMPARISON.md](STT_ENGINE_COMPARISON.md)。
-> 文中标注「计划」的组件/协议/界面均未实现，不是当前代码的一部分。
+> **现状**：阶段 0 框架、阶段 A 需求、阶段 B 引擎对比、阶段 C 实时核心管线已完成。第一阶段识别引擎按用户选择为 **faster-whisper `large-v3-turbo`**。阶段 D（翻译）、E（悬浮窗/设置 UI）、F（安装包）尚未开始。
 
-## 1. 产品链路（目标）
+## 1. 产品链路（已实现的识别部分）
 
 ```text
 选定的系统播放设备
-      │  WASAPI loopback（sidecar，首选 Python SoundCard）
+      │  WASAPI loopback（worker 会话线程，PyAudioWPatch 回调）
       ▼
-16 kHz 单声道 PCM ──► 环形缓冲 ──► VAD / 端点检测
-                                      │
-                                      ▼
-                            本地实时识别引擎（待阶段 B 选型）
-                                      │
-                                      ▼
-                          字幕片段稳定 / 去重 / 断句
-                              │               │
-                              ▼               ▼（final 片段）
-                        QML 悬浮窗 ◄── 桥 ◄── Ollama 翻译队列
-                        原文 + 译文             （Ollama 本地）
+48 kHz 立体声 PCM（回调）──► 有界队列 ──► 16 kHz 单声道（soxr）
+                                                │
+                                                ▼
+                                   WhisperStreamEngine
+                              Silero VAD 分段 / 端点 / partial 重转
+                                          │
+                                          ▼
+                                subtitle.partial / subtitle.final
+                                          │
+                       C++ WorkerClient（eventReceived）
+                                          │
+                             阶段 E：QML 悬浮窗（尚未实现）
 
- QML 控制/设置窗口 ──► WorkerClient（C++）──JSON-lines──► Python sidecar
+阶段 D（尚未实现）：final 片段 → 翻译队列（Ollama，原文先出/译文后到）→ 悬浮窗双语
 ```
 
 ## 2. 关键决策
 
-| 决策 | 选择 | 说明 |
+| 决策 | 选择 | 备注 |
 |---|---|---|
-| 桌面技术 | C++ Qt 6 + QML | 用户要求 QML 原生 Qt 页面；已有 Qt 6.10.2 MSVC 套件、QtMultimedia、Qt Creator |
-| 计算层 | Python sidecar（项目 `.venv`） | faster-whisper / sherpa-onnx / 音频库生态在 Python；避免另装 CUDA Toolkit |
-| 抓音位置 | 首选 Python sidecar 的 WASAPI loopback（`soundcard`，已在本机枚举到 7 个 loopback 设备） | 音频直接进入识别进程，不跨进程搬 PCM；若不稳定，备选 `PyAudioWPatch` 或 C++ 原生 WASAPI，协议/UI 不受影响 |
-| 进程间通信 | 现有 v1 JSON-lines 继续做控制/事件通道 | 若未来需要大量 PCM 跨进程，再评估专用二进制通道；首选方案不需要 |
-| 实时识别引擎 | **阶段 B 推荐 Whisper，待用户选型**：faster-whisper + VAD 准实时 vs sherpa-onnx 原生流式 | 阶段 B 实测：Whisper 准确率/延迟/多语言更优；sherpa 纯 CPU、更省资源但准确率较低。详见 [STT_ENGINE_COMPARISON.md](STT_ENGINE_COMPARISON.md) |
-| 翻译 | 先 Ollama 本地大模型；本地专用引擎预留 | 只翻译 final 片段；原文先出、译文异步；不阻塞识别 |
-| 语言 | 识别语言、翻译目标都可切换；**多语言可扩展，不只中英** | 首版先验收中↔英；模型/协议/设置不写死中英 |
-| UI | 悬浮窗 + 控制/设置窗口；视觉与配色由用户决定 | 当前 `qml/Main.qml`、`Theme.qml` 仅中性占位 |
-| 旧文件转写路线 | 暂缓 | 现有框架保留；批量/编辑/导出不再作为首版目标 |
+| 桌面技术 | C++20 Qt 6 + QML | 用户要求 QML 原生 Qt；UI 由用户决定，当前仍是中性占位 |
+| 计算层 | Python sidecar（项目 `.venv`） | faster-whisper/音频库生态；不安装 torch 到项目 venv |
+| 抓音 | PyAudioWPatch WASAPI loopback，**回调 + 有界队列** | SoundCard 在本机抓到全 0，已弃用；阻塞 read 在系统静音时会无限等待，故用回调；`read_chunk` 0.25s 超时返回 None |
+| 识别 | faster-whisper `large-v3-turbo`，CUDA float16，CPU int8 回退 | 阶段 B 实测对比后用户选定；参数与实验一致（VAD 0.55s 端点 / 0.8s 合并 / 0.55s partial / 12s 强切） |
+| 模型加载 | 会话线程内首次加载，之后常驻 | `session.start` 响应先于事件；首个 listening 约 3.25s，第二次约 0.17s |
+| 语言 | 数据驱动注册表，当前 13 项（auto/zh/en/ja/ko/es/fr/de/ru/pt/it/ar/hi） | 不只中英；日/韩为优先扩展但尚未做质量验证 |
+| 翻译（计划） | 先 Ollama 本地大模型；本地引擎预留 | 阶段 D；只翻 final、原文先出；未实现 |
+| 测试音频安全 | 只允许 `扬声器 (2- Realtek(R) Audio)` 耳机端点 | 生产采集不硬编码设备；实验/验收脚本与 C++ probe 使用精确白名单；禁止 EDIFIER M25 等 |
+| 旧文件路线 | 暂缓 | 框架代码保留，不再作为首版目标 |
 
-## 3. 当前已实现（阶段 0 框架 + 阶段 B 实验）
-
-### 3.1 组件
-
-```text
-┌────────────────────────────────────────────────────────────┐
-│ STTSubtitles.exe（C++20, Qt 6.10.2）                        │
-│  QML：qml/Main.qml（中性占位）、qml/theme/Theme.qml          │
-│  main.cpp：加载 QML；--smoke-test / --screenshot；生命周期   │
-│  WorkerClient：QProcess、请求 id/超时、事件、状态、日志      │
-│  JsonLineParser：字节流 → 完整行                             │
-└──────────────────────────┬─────────────────────────────────┘
-                           │ stdin/stdout：UTF-8 JSON，一行一帧
-                           │ stderr：日志
-┌──────────────────────────▼─────────────────────────────────┐
-│ python -u -m stt_worker（项目 .venv, Python 3.12）           │
-│  protocol.py：信封、校验、错误码                             │
-│  worker.py：同步分发 ping / capabilities / shutdown         │
-│  __main__.py：stdio、日志、异常兜底                          │
-└────────────────────────────────────────────────────────────┘
-```
-
-- 当前 sidecar 只用标准库；**没有**音频、识别、翻译、持久化代码。
-- 当前 QML 只显示标题、占位说明、sidecar 状态与 pong；**还不是**实时字幕界面。
-- 现有测试：pytest 8 项（真实子进程协议）、Qt Test 1 项（行解析）、`--smoke-test`、开窗/关窗生命周期。
-- 阶段 B 的实时能力在 `experiments/` 中验证（`PyAudioWPatch` loopback → 16k → faster-whisper VAD 或 sherpa-onnx 流式 → partial/final 事件）；尚未接入正式 sidecar/QML。安全规则：仅允许 `扬声器 (2- Realtek(R) Audio)` 耳机端点。详见 [experiments/README.md](../experiments/README.md)。
-
-### 3.2 当前生命周期
-
-```text
-主程序启动
-  → --smoke-test ? 无窗口握手（ready → ping → pong → shutdown）并退出
-  → 加载 QML（失败 → 非 0 退出）
-  → worker.start()（starting）
-  → ready 事件 → ready；交互模式自动 ping()
-  → pong → lastPong 更新，QML 显示
-  → 关窗 → aboutToQuit → WorkerClient::shutdown()
-      → 发 shutdown → 等最多 2s → terminate 1s → kill 0.5s
-  → 退出
-```
-
-`WorkerClient` 的解释器解析顺序：`STT_WORKER_PYTHON` → 从 exe 目录向上找 `.venv\Scripts\python.exe` / `python\python.exe`；找到源码根时自动补 `PYTHONPATH=<root>/backend`。详细见 [IPC_PROTOCOL.md](IPC_PROTOCOL.md)。
-
-## 4. 目标架构（计划）
-
-### 4.1 Python sidecar：实时管线
-
-计划模块（文件名可在阶段 C 细化，职责边界如下）：
+## 3. 已实现的 sidecar（阶段 C）
 
 | 模块 | 职责 |
 |---|---|
-| 音频采集 | 枚举输出设备、选定设备、WASAPI loopback 持续读取 PCM；设备变化/错误事件 |
-| 重采样 / 环形缓冲 | 任意设备格式 → 16 kHz 单声道；有界缓冲、丢弃过旧数据；背压保护 |
-| VAD / 端点 | 静音门控、语音段起止、最长片段切分；避免无语音时调用识别 |
-| 识别适配器 | 阶段 B 胜出引擎（faster-whisper 或 sherpa-onnx）的封装；输出 partial/final、时间戳与语言信息 |
-| 字幕稳定器 | 片段合并/去重、尾部修正、断句；区分部分结果与已稳定结果 |
-| 会话管理 | 开始/停止/取消；线程生命周期；错误回报；单会话限制；资源清理 |
-| 翻译队列 | 仅消费 final 片段；顺序、重试、超时、缓存；Ollama 请求；与识别线程解耦 |
-| 事件发送 | 所有 stdout 写入串行化（锁/队列）；stderr 日志；不能让事件阻塞识别主路径 |
+| `audio.py` | `list_loopback_devices`（仅 WASAPI loopback，非麦克风）、`select_loopback_device(index/name/default)`、`LoopbackCapture`（回调→有界队列；`read_chunk(timeout=.25)` 返回 16k mono 或 None） |
+| `asr_whisper.py` | `WhisperRuntime`（模型加载/常驻/CUDA→CPU 回退/VAD/转写）、`WhisperStreamEngine`（每会话状态：utteranceId `u1…`、revision、VAD 分组、partial/final） |
+| `session.py` | `RealtimeSession`（后台线程、状态事件、抓音循环、停止时 finish 收尾、错误分类）、`SessionManager`（单会话、创建/停止/超时） |
+| `languages.py` | 语言 code/label 注册表；`normalize_language`；不合法 → `UnsupportedLanguageError` |
+| `cuda_runtime.py` | 开发期定位 cuBLAS/cuDNN DLL：`STT_CUDA_LIB_DIR` → 系统 Python 的 `torch\lib`；只改进程 DLL 搜索路径 |
+| `protocol.py` | 帧编码、请求校验、错误码；`JsonLineWriter` 加锁（主线程响应 + 会话线程事件） |
+| `worker.py` | 方法路由：`ping`、`capabilities`、`audio.listDevices`、`session.start/stop`、`shutdown`；`after_response` 保证建会话事件晚于响应；shutdown 级联停会话 |
+| `__main__.py` | stdio/日志设置；压掉第三方 INFO 噪音 |
 
-**线程模型（计划）**：抓音线程 → 有界定长队列 → VAD/识别工作线程 → 字幕事件；翻译线程单独消费 final 片段；主线程继续读取 JSON 请求并分发。当前 `run_worker` 的同步循环需要演进为“控制循环 + 后台会话线程”，且保持 `ping`/`capabilities`/`shutdown` 行为兼容。
+### 3.1 线程与生命周期
 
-**输出策略（计划）**：
+```text
+主线程：读 stdin → 解析 → dispatch → 写响应 → after_response（启动会话线程）→ 继续读
+会话线程：starting → 加载/预热 Whisper → 打开 loopback → listening
+          循环：队列取 PCM（0.25s 超时）→ feed → 发 partial/final
+          停止：stop_event → finish() 收尾 → stopped
+          错误：→ session.state error（错误分类见 IPC_PROTOCOL.md）
+事件写：JsonLineWriter.send 加锁（不与响应字节交错）
+```
 
-- partial：用于悬浮窗即时显示，可被后续修订替代；不送翻译。
-- final：端点确定/稳定后的片段；进入字幕显示与翻译队列；带稳定 id 与起止时间。
-- 停止会话后，未完成片段丢弃或收尾（阶段 C 明确）。
+- `Worker` 支持注入 `session_manager`、`device_lister`、`device_selector`，便于无声单测。
+- 模型加载发生在会话线程、`listening` 之前；若加载期间收到 stop，加载结束后直接 stopped。
+- 静音时 loopback 可能没有回调数据；`read_chunk` 超时返回 `None`，会话循环继续检查 stop_event，所以不会卡住停止/关闭，也没有字幕输出。
+- 正常停止调用 `engine.finish()`，把当前活动句收尾为 final；错误结束不 flush。
+- 停止/超时：`session.stop` join 最多 5s；超时 → `session_stop_timeout`；`shutdown` 先停会话再退出。
+- worker 不负责播放；验收脚本在独立进程里用 PyAudioWPatch 播放到耳机（不被 worker 混用）。
 
-### 4.2 协议（计划，阶段 C 冻结）
+### 3.2 识别参数（与阶段 B 一致）
 
-继续使用 [IPC_PROTOCOL.md](IPC_PROTOCOL.md) 的 NDJSON 信封。计划新增（**未实现、未冻结**）：
+- `large-v3-turbo`（`data/models/whisper-large-v3-turbo`，`STT_MODEL_DIR` 可覆盖），CUDA float16；失败时尝试 CPU int8；`STT_ASR_DEVICE=cpu` 可强制 CPU。
+- Silero VAD：threshold 0.5、min_speech 250ms、min_silence 300ms、speech_pad 200ms；间隔 <0.8s 合并；尾静音 ≥0.55s 出 final；最长 12s 强切；partial 每 0.55s（beam 1），final beam 5；`condition_on_previous_text=False`、`without_timestamps=True`。
+- 预热：模型加载后用 1s 全零音频做一次与测试无关的 warm-up。
+- 语言 `auto` 时不传 language 给 Whisper；手动 code 直接传入。
+- 尚未做术语/热词提示词；专有名词错误（WASAPI loopback/Qt 6.10）保留为后续优化项。
 
-- 请求：`audio.listDevices`、`session.start`、`session.stop`（可加 `session.pause/resume`）、翻译配置/模型列表等
-- 事件：`session.state`、`subtitle.partial`、`subtitle.final`、`translation.final`（或统一在字幕事件中）、`session.error`、`session.metrics`
-- 长任务事件带 `requestId` 或 `sessionId`；客户端按 id 关联，不依赖帧顺序
-- 兼容性：现有 v1 方法/帧格式保留；若必须破坏兼容则提升 `PROTOCOL_VERSION` 并在 C++ 明确拒绝旧版
+### 3.3 能力与协议
 
-### 4.3 C++ / QML：从框架到产品
+完整规范见 [IPC_PROTOCOL.md](IPC_PROTOCOL.md)。实现摘要：
 
-- `WorkerClient`：在现有通用 `request()` 之上增加实时方法的封装与事件分发；请求超时对长会话不适用（`timeoutMs=0` 或改用事件驱动）。
-- `qml/Main.qml`：阶段 E 改造为控制/设置窗口（开始/停止、设备、语言、翻译、外观、状态、延迟）。
-- `qml/Overlay.qml`（计划）：独立无边框置顶窗口；透明背景；可拖动；锁定点击穿透（Win32 `WS_EX_LAYERED`/`WS_EX_TRANSPARENT`/`WS_EX_NOACTIVATE` 等，具体在 E 阶段验证）；不抢焦点、不占任务栏。
-- `qml/theme/Theme.qml`：保留 token 机制；**最终视觉/配色由用户决定**。
-- 设置持久化：`%LOCALAPPDATA%\STT Subtitles\`（QSettings 或 JSON；阶段 E 定）；模型与音频不写入设置文件。
+- 请求：`audio.listDevices`、`session.start`、`session.stop`，保留 `ping`/`capabilities`/`shutdown`。
+- 事件：`session.state`（starting/listening/stopped/error；listening 带 device/language/asrDevice）、`subtitle.partial`（sessionId/utteranceId/revision/text）、`subtitle.final`（同 id 替换 partial）。
+- `capabilities.engines.asr`：`status: available`、`engine: faster-whisper`、`model: large-v3-turbo`、`languages`、`defaultLanguage: auto`；翻译仍 `planned`。
+- 同一 worker 单会话；新会话 `s1, s2…`；utteranceId 会话内递增。
+- 错误码与客户端侧错误见协议文档 §6。
 
-### 4.4 翻译（计划）
+## 4. C++ / QML 侧
 
-- 提供统一翻译接口 `translate(texts, sourceLang, targetLang, context)`；先实现 Ollama 提供者；本地专用引擎作为另一提供者预留（界面置灰）。
-- Ollama 默认地址 `http://127.0.0.1:11434`；模型列表从本机获取；默认模型首次由用户选择（用户此前选择）。
-- 仅翻译 final 片段；按顺序发送；译文事件带对应片段 id；失败保留原文并显示非阻塞错误。
-- 多语言：识别语言与翻译目标来自可扩展列表；首版验收中↔英，扩展语言清单待确认。
+- **WorkerClient**（不变的主体）：QProcess 启动 sidecar、请求 id/超时、`responseReceived`/`eventReceived`/`requestFailed`、日志转发、状态属性；`shutdown()` 同步兜底。阶段 C 的 new methods/events 通过现有通用接口透传。
+- **main.cpp 模式**：
+  - `--smoke-test`：无窗口 ready→ping→pong→shutdown（框架回归）。
+  - `--realtime-probe --language zh --seconds 58`：开发用 C++ 事件探针；仅接受 `扬声器 (2- Realtek(R) Audio)` 端点，`session.start`→打印事件→到时间 stop→`REALTIME_PROBE_OK finals=… partials=…`。播放由 `experiments/play_fixture.py` 驱动。非正式产品 UI。
+  - 默认：加载中性 QML 主窗口（未接实时功能）。
+  - `--screenshot`：开发截图。
+- **QML**：`qml/Main.qml`、`qml/theme/Theme.qml` 仍是阶段 0 中性占位；阶段 E 才改造为控制/设置窗口并新增 `Overlay.qml`。最终配色/布局由用户决定。
+- **typed bridge / QML 实时绑定**：留到阶段 E；当前仅 C++ probe 验证事件通路。
 
-## 5. 目录（目标）
+## 5. 阶段 B 实验（保留）
+
+`experiments/` 保存双引擎对比脚本与报告：`audio_common.py`、`capture_probe.py`、`engines.py`、`run_engine.py`、`evaluate.py` 等；`docs/STT_ENGINE_COMPARISON.md` 为报告。它们不进入正式 sidecar 依赖路径（仅 `realtime_console.py`/`play_fixture.py` 复用 `audio_common` 的播放与白名单）。实验依赖仍在 `pyproject.toml` 中，打包前再拆分。
+
+## 6. 目录（当前）
 
 ```text
 STT Subtitles/
-├─ src/…                      现有 C++ 桥（保留、演进）
-├─ qml/Main.qml              现为中性壳；阶段 E 改为控制/设置窗口
-├─ qml/theme/Theme.qml       中性 token 占位（最终由用户定）
-├─ qml/Overlay.qml           计划（阶段 E）
-├─ backend/stt_worker/       现有协议；阶段 C/D 新增音频、识别、翻译等模块
-├─ experiments/              阶段 B：抓音探针、双引擎脚本、样音与评测（实际存在）
-├─ data/models/              计划：模型缓存（gitignore）
-├─ docs/
-│  ├─ REQUIREMENTS.md        需求基线（本版）
-│  ├─ ARCHITECTURE.md        本文
-│  ├─ IPC_PROTOCOL.md        协议 v1 + 计划中的实时扩展
-│  ├─ ROADMAP.md             阶段与决策
-│  └─ STT_ENGINE_COMPARISON.md  阶段 B 实测报告（实际存在）
-├─ scripts/build.ps1, run.ps1  现有构建/运行脚本（保留）
-└─ tests/, backend/tests/    现有测试（保留、扩展）
+├─ src/main.cpp, src/worker/*          C++ bridge + probe
+├─ qml/Main.qml, qml/theme/Theme.qml   中性占位（阶段 E 改造）
+├─ backend/stt_worker/                 已实现：audio, asr_whisper, session, languages,
+│                                      cuda_runtime, protocol, worker, __main__
+├─ backend/tests/                      pytest 29 项（含阶段 C 新测试）
+├─ experiments/                        阶段 B 对比 + 阶段 C 验收客户端/探针/检查
+├─ tests/                              Qt Test（JsonLineParser）
+├─ scripts/build.ps1, run.ps1          构建/运行
+├─ docs/REQUIREMENTS.md, ARCHITECTURE.md, IPC_PROTOCOL.md, ROADMAP.md,
+│      STT_ENGINE_COMPARISON.md, PHASE_C_VERIFICATION.md
+├─ data/models, data/samples, data/runs（gitignore）
+└─ build/, .venv/（gitignore）
 ```
 
-旧文件路线相关文档/计划已从主线撤下；代码与历史提交保留。
+## 7. 后续落点（计划）
 
-## 6. 风险与缓解（当前重点）
+### 阶段 D — 翻译
 
-1. **引擎不确定**：faster-whisper 不是原生流式、延迟/断句需调；sherpa-onnx 原生流式但质量/中英混合/模型语言支持需实测。→ 阶段 B 同条件对比；不提前写死正式接口。
-2. **环回抓音**：设备格式多样、静音/独占/DRM、设备切换；`soundcard` 在长时间运行下的稳定性未知。→ 先做抓音探针；必要时换 `PyAudioWPatch` 或 C++ WASAPI；保底不抓麦克风。
-3. **CUDA 环境**：新 `.venv` 需要 cuBLAS/cuDNN；系统 Python 里的 torch DLL 不会自动共享。→ 阶段 B 安装并实测 GPU；保留 CPU 回退与明示。
-4. **字幕幻觉/重复**：VAD、模型、滚动识别都可能产生；→ 阶段 B 记录重复/闪烁指标，阶段 C 加稳定器与静音门控。
-5. **线程与背压**：实时管线需要异步会话，现有同步分发器需重构；→ 有界队列、取消/超时、单会话、资源回收；先写协议规范再实现。
-6. **多语言扩展**：不同引擎/模型语言能力不同，不能只围绕中英设计。→ 语言列表数据化；阶段 B/C 评估扩语言可行性；首批清单待用户确认。
-7. **UI/覆盖**：置顶/穿透涉及 Win32 细节，独占全屏不保证；→ 先按普通浏览器/播放器场景实现与验证。
-8. **打包体积**：Python + CUDA + 模型可能很大；→ 到 F 阶段评估模型随包/首次下载，再申请安装工具。
+- `translation.py` 统一接口；先 Ollama（本机 `http://127.0.0.1:11434`，可配置；模型列表来自本机；默认模型首次由用户选）；本地专用引擎预留/置灰。
+- 只翻译 final；顺序队列、超时/重试/去重缓存；译文事件按 `utteranceId` 关联；原文先显示、译文后补；Ollama 失败只提示不影响识别。
+- 识别语言与翻译目标都可切换；目标不限于中英；语言注册表扩展。
+- 协议新增 `translation.final` 等（阶段 D 冻结）。
 
-## 7. 历史说明
+### 阶段 E — 悬浮窗 + 控制/设置 UI
 
-阶段 0 曾按“文件批量转字幕（含翻译、编辑、导出）”方向搭建框架；项目所有者随后澄清真实目标为“实时系统音频 → STT → 悬浮字幕”。本版架构以新方向为准，旧文件工作流暂缓；Qt/QML 外壳、sidecar 桥、协议基础、测试与脚本继续沿用。
+- `qml/Overlay.qml`：置顶/无边框/透明/可拖动/锁定点击穿透（Win32 扩展样式）、原文+译文、行数可调；`Main.qml` 改为控制/设置（开始/停止、设备、语言、翻译、Ollama 模型、外观、状态）。
+- 设置持久化 `%LOCALAPPDATA%\STT Subtitles\`；多显示器/DPI；截图与真实浏览器/播放器覆盖验收；首版无全局热键/托盘/历史。
+- 开工前先给用户确认布局/交互；配色由用户决定。
+
+### 阶段 F — 打包
+
+- Inno Setup（需申请安装）或用户指定工具；Qt 运行库、Python 运行时/sidecar 依赖（CUDA DLL、PyAudioWPatch 等）、模型（随包或首次下载）；数据/模型目录；安装→冷启动→识别/翻译→卸载。
+
+## 8. 风险与待确认
+
+1. **CUDA 分发**：开发期依赖系统 torch\lib 的 DLL；正式安装包必须自包含 CUDA 运行库（体积）或明确要求环境；CPU 回退本轮未测实时速度。
+2. **与 Ollama 显存并存**：Whisper 约 1.9GB 显存，16GB 卡可同时承载常见 Ollama 模型；阶段 D 实测并发/延迟，必要时错峰或卸载。
+3. **多语言质量**：日/韩已选优先，但本轮未测；本机无日韩 SAPI 语音，需要在线 TTS 或用户素材；Whisper 多语言能力需样音验证。
+4. **专有名词/partial 抖动**：Whisper 对 WASAPI/Qt 等仍会误识；partial 更新较多，阶段 E 需 UI 节流/淡入；可评估术语提示词。
+5. **设备热插拔/索引漂移**：当前错误路径能上报；自动跟随默认设备/热切换未做。
+6. **独占全屏/DRM**：不保证覆盖；阶段 E 按普通浏览器/播放器场景验收。
+7. **打包体积**：模型 + CUDA + Python 可能数 GB；阶段 F 评估模型随包/首启下载。
+8. **控制窗口关闭行为**：暂定关闭退出；托盘/热键未选。
+
+## 9. 历史
+
+阶段 0 曾按“文件批量转字幕（含翻译、编辑、导出）”搭建了 Qt/QML 壳与 sidecar 握手桥；2026-12-19 用户澄清真实目标为“实时系统音频 → STT → 悬浮字幕”，方向修订并完成 A/B/C。旧文件工作流暂缓，相关代码/提交保留。

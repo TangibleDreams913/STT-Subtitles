@@ -153,7 +153,14 @@ def test_capabilities_shape_and_utf8(worker: WorkerProcess) -> None:
     result = response["result"]
     assert result["protocol"] == PROTOCOL_VERSION
     assert result["workerVersion"] == "0.1.0"
-    assert result["engines"]["asr"] == {"status": "planned", "engine": "faster-whisper"}
+    asr = result["engines"]["asr"]
+    assert asr["status"] == "available"
+    assert asr["engine"] == "faster-whisper"
+    assert asr["model"] == "large-v3-turbo"
+    assert asr["defaultLanguage"] == "auto"
+    language_codes = {language["code"] for language in asr["languages"]}
+    assert {"auto", "zh", "en", "ja", "ko"}.issubset(language_codes)
+    assert len(language_codes) > 2
     translation = result["engines"]["translation"]
     assert translation["status"] == "planned"
     assert {engine["id"] for engine in translation["engines"]} == {"ollama", "local"}
@@ -242,3 +249,54 @@ def test_encode_is_utf8_single_line() -> None:
     assert raw.count(b"\n") == 1
     assert "中文字幕".encode("utf-8") in raw
     assert json.loads(raw.decode("utf-8")) == {"text": "中文字幕"}
+
+
+def test_audio_list_devices(worker: WorkerProcess) -> None:
+    worker.request("audio.listDevices", request_id="devices-1")
+    response = worker.next_response("devices-1")
+    assert response["ok"] is True
+    result = response["result"]
+    assert isinstance(result["devices"], list)
+    assert result["defaultIndex"] is None or isinstance(result["defaultIndex"], int)
+    for device in result["devices"]:
+        assert isinstance(device["index"], int)
+        assert isinstance(device["name"], str) and device["name"]
+        assert isinstance(device["isDefault"], bool)
+        assert isinstance(device["sampleRate"], int) and device["sampleRate"] > 0
+        assert isinstance(device["channels"], int) and device["channels"] > 0
+        assert "麦克风" not in device["name"]
+    if not result["devices"]:
+        pytest.skip("no WASAPI loopback devices on this machine")
+    assert any(device["isDefault"] for device in result["devices"]) == (
+        result["defaultIndex"] is not None
+    )
+
+
+def test_realtime_request_validation(worker: WorkerProcess) -> None:
+    worker.request("session.start", {"language": "xx-not-a-language"}, request_id="bad-lang")
+    bad_lang = worker.next_response("bad-lang")
+    assert bad_lang["ok"] is False
+    assert bad_lang["error"]["code"] == "unsupported_language"
+
+    worker.request(
+        "session.start",
+        {"language": "zh", "deviceIndex": 999999},
+        request_id="bad-device",
+    )
+    bad_device = worker.next_response("bad-device")
+    assert bad_device["ok"] is False
+    assert bad_device["error"]["code"] == "audio_device_unavailable"
+
+    worker.request("session.start", {"language": "zh", "deviceIndex": "39"}, request_id="bad-type")
+    bad_type = worker.next_response("bad-type")
+    assert bad_type["ok"] is False
+    assert bad_type["error"]["code"] == "invalid_params"
+
+    # No session was started by the failed requests; stop must be idempotent.
+    worker.request("session.stop", {}, request_id="stop-none")
+    stop_none = worker.next_response("stop-none")
+    assert stop_none["ok"] is True
+    assert stop_none["result"] == {"stopped": True, "wasRunning": False}
+
+    worker.request("ping", request_id="alive-after-errors")
+    assert worker.next_response("alive-after-errors")["ok"] is True

@@ -26,6 +26,9 @@ def main() -> int:
         stream=sys.stderr,
         format="%(asctime)s %(levelname)s [stt_worker] %(message)s",
     )
+    # third-party libraries can be chatty at INFO; keep worker stderr readable.
+    for noisy in ("faster_whisper", "huggingface_hub", "httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     logger = logging.getLogger("stt_worker")
 
     reader = JsonLineReader(sys.stdin.buffer)

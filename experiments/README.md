@@ -1,7 +1,9 @@
-# 阶段 B 实验：实时抓音与双引擎对比
+# 阶段 B/C 实验与验收：实时抓音与双引擎对比
 
 本目录是阶段 B 的可复现实验代码，不是正式产品代码。完整结论与数据见
 [../docs/STT_ENGINE_COMPARISON.md](../docs/STT_ENGINE_COMPARISON.md)。
+阶段 C 另加了正式 worker 的无 UI 验收客户端与检查脚本，记录见
+[../docs/PHASE_C_VERIFICATION.md](../docs/PHASE_C_VERIFICATION.md)。
 
 ## ⚠ 测试音频安全规则
 
@@ -31,6 +33,9 @@
 | `run_engine.py` | 以模拟实时或真实 loopback 方式运行一个引擎，保存事件与资源数据到 `data/runs/` |
 | `evaluate.py` | 准确率（CER/WER）、首个 partial 延迟、final 完成延迟、稳定性指标；写 `data/runs/summary.json` |
 | `cuda_bootstrap.py` | 将本机已有 torch/lib 的 CUDA DLL 目录加入当前进程搜索路径（不拷贝、不装系统组件） |
+| `realtime_console.py` | **阶段 C**：无 UI 验收客户端——启动正式 `python -m stt_worker`，可选播放 TTS 到耳机，打印 `session.state`/partial/final；支持静音 soak、RSS 采样与 JSON 输出 |
+| `play_fixture.py` | **阶段 C**：把中文/英文 fixture 播放到耳机，供 C++ `--realtime-probe` 验收配合（白名单同样只允许耳机） |
+| `phase_c_checks.py` | **阶段 C**：无声协议/生命周期检查（busy、停止、重启、shutdown during session、模型缺失） |
 
 所有测试素材与结果在 `data/` 下（已 gitignore），不进入仓库。
 
@@ -88,6 +93,36 @@ uv run python experiments/evaluate.py
 ```
 
 可选：`--sherpa-model bilingual2023` 复现旧双语模型的淘汰试验（中文 CER 41.1%，大量重复）。
+
+## 阶段 C（正式 worker）验收命令
+
+以下命令使用**正式** `backend/stt_worker`，不是阶段 B 的独立引擎脚本；仍遵守耳机白名单。
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+
+# 1) 静音会话（不出声）：列设备 → session.start → listening → 停止；也可用于 soak
+uv run python experiments/realtime_console.py --language zh --seconds 30 `
+    --out data/runs/phase_c_silent_30s.json
+
+# 2) 中文真实环路：通过耳机播放 zh_mixed.wav，抓回 loopback 喂正式 worker
+uv run python experiments/realtime_console.py --language zh `
+    --play data/samples/zh_mixed.wav --out data/runs/phase_c_console_zh_live.json
+
+# 3) 英文真实环路
+uv run python experiments/realtime_console.py --language en `
+    --play data/samples/en.wav --out data/runs/phase_c_console_en_live.json
+
+# 4) 无声协议/生命周期检查（不播放音频）
+uv run python experiments/phase_c_checks.py
+
+# 5) 10 分钟静音 loopback soak（不出声；约 10.5 分钟）
+uv run python experiments/realtime_console.py --language zh --seconds 600 `
+    --out data/runs/phase_c_soak_600s.json
+```
+
+**C++ 事件探针**（开发用；只允许耳机端点）：先启动 exe 的 `--realtime-probe --language zh --seconds 58`，看到 `state=listening` 后另开终端运行 `uv run python experiments/play_fixture.py --fixture zh`；它会打印 `REALTIME_PROBE_OK finals=… partials=…`。
+在 PowerShell 中用 `Start-Process ... -RedirectStandardOutput <file> -RedirectStandardError <file>` 捕获 GUI 子系统的输出最可靠（直接管道可能截断）。完整示例见 [../docs/PHASE_C_VERIFICATION.md](../docs/PHASE_C_VERIFICATION.md)。
 
 ## 引擎配置摘要
 

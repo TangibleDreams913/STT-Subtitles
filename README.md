@@ -4,8 +4,8 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 
 > **方向已于 2026-12-19 修订**：本项目的目标是——实时抓取电脑正在播放的声音，在本机做语音识别，并在置顶悬浮窗中显示字幕；首版包含实时中英双语字幕，语言架构支持扩展到中英之外。此前“把文件批量转成可编辑/可导出字幕”的路线**暂缓**，相关框架代码保留。
 >
-> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「抓音与双引擎实测对比」已完成；等待你选定引擎后再进入阶段 C。正式产品里的实时抓音、识别、翻译、悬浮窗仍未实现。**
-> 需求基线见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，实测报告见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)。
+> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」已完成；阶段 D「翻译」尚未开始。识别内核已接入正式 sidecar 并通过无 UI 真实环路验收；QML 界面/悬浮窗/翻译/安装包尚未实现。**
+> 需求基线见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，实测报告见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)，阶段 C 验收见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)。
 
 ![阶段 0 的中性 QML 窗口](docs/screenshots/framework-shell.png)
 
@@ -22,20 +22,18 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 - **场景**：浏览器视频、网课/会议、本地播放器（窗口化或全屏无边框）；不保证独占全屏游戏
 - **隐私**：系统音频只在本机处理；默认不使用云端
 
-实时识别路线（faster-whisper 准实时 vs sherpa-onnx 原生流式）先做小规模实测对比，再按数据选型；准确率/延迟取舍也看实测。
+实时识别已完成实测对比，用户选定 **Whisper 路线**（faster-whisper `large-v3-turbo` + Silero VAD，GPU）；sherpa-onnx 仅保留为实验对比与潜在 CPU 备选。
 
 ## 现在能做什么
 
-可运行的产品代码仍只有阶段 0 的框架（阶段 B 的成果是 `experiments/` 下的实验脚本与报告，不是正式功能）：
+- **正式 sidecar 实时识别（无 UI）**：`audio.listDevices` 枚举 WASAPI loopback 输出设备；`session.start` / `session.stop` 管理单会话；事件 `session.state`、`subtitle.partial`、`subtitle.final`；GPU 优先、CPU 回退；静音不产字且可及时停止；模型常驻复用。
+- **无 UI 验收客户端**：`experiments/realtime_console.py` 启动正式 worker，可选通过耳机播放 TTS 样音并环回抓取，实时打印字幕；已跑通中文与英文。
+- **C++ 探针**：`--realtime-probe --language zh --seconds 58` 经正式 `WorkerClient` 收到会话与字幕事件（只允许耳机端点）；QML/typed 绑定留到阶段 E。
+- 原生 Qt 6/QML 主窗口仍显示阶段 0 中性占位内容与 sidecar 连接状态（1100×720）。
+- 开发用 `--smoke-test`、`--screenshot <path>`；`run.ps1` 构建/启动链路不变。
+- 自动化测试：**pytest 29 项**（旧 8 + 阶段 C 新增 21）、Qt Test 1 项；真实环路/静音/重启/错误/10 分钟 soak 见验收文档。
 
-- 启动原生 Qt 6/QML 窗口（1100×720，最小 900×600），显示中性占位内容与 sidecar 连接状态
-- 自动拉起项目 `.venv` 里的 Python sidecar，完成 `ready` 握手与 `ping`/`pong` 往返
-- 界面显示 sidecar 状态、worker 版本、协议版本与最近一次 pong；失败时显示错误文本
-- 关窗时干净关闭 sidecar（应答 `shutdown` 后退出，有超时与强杀兜底）
-- 开发用 `--smoke-test`（无窗口真实握手）与 `--screenshot <path>`（骨架截图）
-- 自动化测试：pytest 8 项、Qt Test 1 项
-
-**还没有**：WASAPI loopback 抓音、VAD、实时识别、Ollama 翻译、悬浮字幕窗、控制/设置界面、设置持久化、安装包。
+**还没有**：Ollama 翻译、悬浮字幕窗、控制/设置界面、设置持久化、安装包；QML 还未接实时会话。
 
 此前文件工作流的“拖拽上传、批量队列、字幕编辑、SRT/VTT 导出、历史记录”也不在当前版本中（暂缓）。
 
@@ -43,14 +41,14 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 
 | 层 | 当前 | 计划 |
 |---|---|---|
-| 桌面外壳与界面 | C++20 + Qt 6.10.2（Qt Quick / QML；Qt Quick Controls 2） | 悬浮窗（无边框/置顶/点击穿透）+ 控制/设置窗口；QtMultimedia 已安装，当前未使用 |
+| 桌面外壳与界面 | C++20 + Qt 6.10.2（Qt Quick / QML；Qt Quick Controls 2）；QML 仍是中性占位 | 悬浮窗（无边框/置顶/点击穿透）+ 控制/设置窗口；QtMultimedia 已安装，当前未使用 |
 | 构建 | CMake 3.30.5 + Ninja 1.12.1 + MSVC 2022 x64 | 安装包（阶段 F） |
-| Python sidecar | Python 3.12 + uv；目前仅标准库，开发依赖 pytest/hatchling | WASAPI loopback 抓音、实时识别、翻译、会话管理 |
-| 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1） | 实时会话/字幕/翻译事件（阶段 C 冻结） |
-| 识别 | 阶段 B 已安装实验依赖并下载模型到 `data/models/`（gitignore） | 阶段 B 实测完成：推荐 faster-whisper `large-v3-turbo` + VAD；sherpa-onnx 流式作为 CPU 备选；待你最终选型 |
+| Python sidecar | Python 3.12 + uv；已实现 PyAudioWPatch loopback 采集、Whisper 实时识别、会话管理（`audio/asr_whisper/session/languages`）；阶段 B 实验依赖仍在 `pyproject.toml` | 阶段 D 接入翻译；打包前再拆分生产/实验依赖 |
+| 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1）；`audio.listDevices`、`session.start/stop`、`session.state`、`subtitle.partial/final` 已实现 | 翻译事件（阶段 D），typed QML 绑定（阶段 E） |
+| 识别 | **已选并接入 Whisper 路线**：`faster-whisper large-v3-turbo` + Silero VAD，CUDA float16 / CPU int8 回退；模型在 `data/models/`（gitignore） | 术语提示/partial 体验优化；日/韩样音质量验证 |
 | 翻译 | 未实现 | 先接本机 Ollama；本地专用引擎预留 |
 
-阶段 B 已实际验证：`PyAudioWPatch` 可对耳机端点完成 WASAPI loopback 采集与同端点播放；`faster-whisper`（`large-v3-turbo`，CUDA float16）与 `sherpa-onnx`（流式 Zipformer，CPU）两条路线都跑通了中文真实环路（耳机播放 → 抓音 → 识别）。详见 [实测报告](docs/STT_ENGINE_COMPARISON.md)。
+阶段 B 对比了 `faster-whisper` 与 `sherpa-onnx`；阶段 C 将 Whisper 路线接入正式 sidecar，并用 `PyAudioWPatch` 完成 WASAPI loopback 采集（回调 + 有界队列，静音时不会卡住 stop）。详见 [实测报告](docs/STT_ENGINE_COMPARISON.md) 与 [阶段 C 验收](docs/PHASE_C_VERIFICATION.md)。
 
 > **测试音频安全（用户要求）**：所有测试的播放与抓音只允许使用 **`扬声器 (2- Realtek(R) Audio)`** 耳机端点；不得向 **EDIFIER M25** 或其他输出设备播放。实验代码用精确端点名硬白名单，违规选择会直接拒绝。
 
@@ -72,12 +70,14 @@ STT Subtitles/
 │  └─ theme/Theme.qml        中性主题 token 占位（等你定配色）
 ├─ backend/
 │  ├─ stt_worker/
-│  │  ├─ __init__.py         版本号
-│  │  ├─ __main__.py         python -m stt_worker 入口
-│  │  ├─ protocol.py         帧编码、请求校验、错误码
-│  │  └─ worker.py           方法分发与主循环（ping / capabilities / shutdown）
-│  └─ tests/test_protocol.py 真实子进程协议集成测试（8 项）
-├─ experiments/              阶段 B：抓音探针、TTS 样音生成、双引擎脚本、评测（详见其 README）
+│  │  ├─ __init__.py / __main__.py / protocol.py / worker.py   入口、帧与请求分发
+│  │  ├─ audio.py            WASAPI loopback 枚举、选择、回调采集、16k 重采样
+│  │  ├─ asr_whisper.py      WhisperRuntime + VAD 分段/partial/final 引擎
+│  │  ├─ session.py          单会话状态机、线程、停止、错误分类
+│  │  ├─ languages.py        语言注册表（13 项，可扩展）
+│  │  └─ cuda_runtime.py     开发期 CUDA DLL 搜索路径
+│  └─ tests/                 pytest 29 项：协议、音频、语言、会话、worker 实时映射
+├─ experiments/              阶段 B 对比 + 阶段 C 验收客户端/检查（详见其 README）
 ├─ tests/
 │  ├─ CMakeLists.txt
 │  └─ tst_jsonlineparser.cpp Qt Test（5 个用例）
@@ -86,16 +86,17 @@ STT Subtitles/
 │  └─ run.ps1                加 Qt DLL 搜索路径、设 STT_WORKER_PYTHON、启动程序
 ├─ docs/
 │  ├─ REQUIREMENTS.md        需求基线（实时悬浮字幕，多语言可扩展）
-│  ├─ ARCHITECTURE.md        当前框架 + 目标架构、边界、后续落点
-│  ├─ IPC_PROTOCOL.md        JSON-lines 协议 v1 + 实时消息方向草案
-│  ├─ STT_ENGINE_COMPARISON.md  阶段 B 实测报告（推荐 Whisper 路线，待你选型）
+│  ├─ ARCHITECTURE.md        当前实现 + 后续落点、边界、风险
+│  ├─ IPC_PROTOCOL.md        JSON-lines 协议 v1（含已实现实时接口）
+│  ├─ STT_ENGINE_COMPARISON.md  阶段 B 实测报告
+│  ├─ PHASE_C_VERIFICATION.md   阶段 C 验收记录与数据
 │  ├─ ROADMAP.md             阶段与待你决定的事项
 │  └─ screenshots/framework-shell.png
 ├─ .venv/                    Python sidecar 虚拟环境（不入库，由 uv sync 创建）
 └─ build/                    CMake 构建产物（不入库）
 ```
 
-`experiments/` 与 `data/models/`、`data/samples/`、`data/runs/` 已存在；后三者被 gitignore。阶段 C 将新增 sidecar 的音频/识别/会话模块；阶段 E 将新增 `qml/Overlay.qml` 等；尚未创建。
+`experiments/` 与 `data/models/`、`data/samples/`、`data/runs/` 已存在；后三者被 gitignore。阶段 E 将新增 `qml/Overlay.qml` 等，尚未创建。
 
 ## 环境要求
 
@@ -109,13 +110,13 @@ STT Subtitles/
 | Python / uv | Python 3.12.8、uv 在 PATH 中 |
 | 其他（计划） | ffmpeg 9 已在 PATH；Ollama 已运行并提供本机模型；NVIDIA RTX 5070 Ti 16GB |
 
-环境变量覆盖：`QT_PREFIX`、`VS_DEV_CMD`、`QT_CMAKE`、`QT_NINJA_DIR`（构建）；`STT_WORKER_PYTHON`（指定 sidecar 的 python.exe）、`STT_WORKER_LOG_LEVEL`（默认 `INFO`，可设 `DEBUG`）。
+环境变量覆盖：`QT_PREFIX`、`VS_DEV_CMD`、`QT_CMAKE`、`QT_NINJA_DIR`（构建）；`STT_WORKER_PYTHON`（指定 sidecar 的 python.exe）、`STT_WORKER_LOG_LEVEL`（默认 `INFO`，可设 `DEBUG`）；`STT_MODEL_DIR`（Whisper 模型目录，默认 `data/models/whisper-large-v3-turbo`）、`STT_ASR_DEVICE`（`auto`/`cuda`/`cpu`）、`STT_CUDA_LIB_DIR`（CUDA DLL 目录覆盖）。
 
 ## 快速开始（PowerShell）
 
 ```powershell
 cd "E:\STT Subtitles"
-uv sync                              # 创建 .venv，仅安装 pytest/hatchling 等小依赖
+uv sync                              # 创建 .venv 并安装项目依赖（faster-whisper、PyAudioWPatch 等）
 .\scripts\build.ps1 -Preset dev      # 配置并构建 → build\dev\STTSubtitles.exe
 .\scripts\run.ps1                    # 打开中性骨架窗口，自动连接 sidecar
 ```
@@ -143,6 +144,15 @@ $env:PATH = "F:\Qt\6.10.2\msvc2022_64\bin;$env:PATH"
 # 重新生成骨架截图
 .\scripts\run.ps1 --screenshot "docs\screenshots\framework-shell.png"
 
+# 阶段 C 无 UI 实时验收：耳机播放中文样音 → 正式 worker → 字幕事件（只走耳机端点）
+uv run python experiments\realtime_console.py --language zh --play data\samples\zh_mixed.wav --out data\runs\phase_c_console_zh_live.json
+
+# 静音会话（不出声；验证无幻觉/停止/soak）
+uv run python experiments\realtime_console.py --language zh --seconds 30
+
+# 无声协议/生命周期检查（busy、重启、shutdown、模型缺失）
+uv run python experiments\phase_c_checks.py
+
 # 查看 sidecar 调试日志
 $env:STT_WORKER_LOG_LEVEL = "DEBUG"
 $env:QT_FORCE_STDERR_LOGGING = "1"
@@ -163,42 +173,55 @@ $env:QT_FORCE_STDERR_LOGGING = "1"
 | 进程峰值 RSS | 749–772 MB | **460–486 MB** |
 
 - 两条路线都已跑通“耳机播放 → WASAPI loopback 抓音 → 实时字幕事件”；真实环回只测了中文。
-- **阶段 B 推荐 Whisper 路线**（准确率、final 延迟与多语言更好）；sherpa 胜在纯 CPU、内存低，但本轮准确率差距较大。**你尚未选型**，阶段 C 暂未开始。
+- **阶段 B 推荐 Whisper 路线**（准确率、final 延迟与多语言更好）；sherpa 胜在纯 CPU、内存低，但本轮准确率差距较大。**你已选定 Whisper；阶段 C 已按其接入并完成验收。**
 - 样本是清晰 SAPI TTS（中文 47.3s / 英文 35.2s），单次运行；不代表噪声、会议、口音或长时间稳定性。
 - 完整方法、配置、误差、淘汰候选与风险见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)；复现见 [experiments/README.md](experiments/README.md)。
 
-## 框架回归验证（2026-12-19，阶段 B 依赖更新后复跑）
+## 阶段 C 验收摘要（2026-12-19）
+
+- **中文真实环路**（耳机播放 `zh_mixed.wav` → loopback → 正式 worker）：6 finals / 53 partials；事件带 `sessionId/utteranceId/revision`；原文文本与阶段 B 相当。
+- **英文真实环路**：5 finals / 39 partials；`Hello everyone…` 至 `Thank you for listening, and see you next time.` 全部成句。
+- **C++ 事件探针**（`--realtime-probe --language zh --seconds 58` + `play_fixture.py`）：`REALTIME_PROBE_OK finals=7 partials=45`，退出码 0。
+- **静音**：8s 会话无 partial/final；`session.stop` 正常返回 `{stopped:true, wasRunning:true}`，`[state] stopped` 在 5s 内到达。
+- **重启/错误**：首次 `session.start→listening` 3.25s，停止后再次 start 到 listening 0.17s（模型常驻）；`session_busy`、`unsupported_language`、`audio_device_unavailable`、`model_unavailable` 均有明确错误；会话中 `shutdown` 干净退出 0。
+- **10 分钟 loopback soak**：600s 完整运行，exit 0；期间系统有其他程序播放声（不是验收播放），产出 45 finals / 109 partials，同时覆盖持续事件流；RSS 模型加载后 ~696MB → ~742–744MB 后趋稳（240s 742.4 → 599s 742.7MB）。纯静音另以 8s 与 `phase_c_checks` 验证无字幕。详见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)。
+- **自动化**：pytest **29 passed**、ctest **1/1**、build/smoke 通过。完整记录与原始数据 `.json` 见验收文档。
+
+## 框架回归验证（2026-12-19，阶段 C 后复跑）
 
 | 检查 | 结果 |
 |---|---|
 | `.\scripts\build.ps1 -Preset dev -Fresh` | 通过，生成 `build\dev\STTSubtitles.exe` |
-| `uv run pytest backend/tests -q` | 8 passed |
+| `uv run pytest backend/tests -q` | 29 passed |
 | `ctest --test-dir build\dev --output-on-failure` | 1/1 passed（`tst_jsonlineparser`） |
 | `.\scripts\run.ps1 -Smoke` | 退出码 0，`SMOKE_OK protocol=1 worker=0.1.0 pong \| protocol 1 \| worker 0.1.0` |
 | 正常开窗 → `CloseMainWindow()` | 窗口标题 `STT Subtitles`；退出码 0；残留 worker 进程 0；日志含 `worker ready` 与 `shutdown requested; exiting` |
 | `.\scripts\run.ps1 --screenshot ...` | `SCREENSHOT_OK sidecar=ready`，生成 1100×720 截图 |
 | QML 警告 | 开启 `QT_FORCE_STDERR_LOGGING=1` 后未见 QML 警告 |
 
-以上回归针对的是**框架**；阶段 B 的实时实验见上。正式产品的实时抓音/识别/悬浮窗尚未接入。
+以上回归包含框架与阶段 C 的 sidecar 自动化测试；QML 界面/悬浮窗/翻译尚未接入。
 
 ## 已知限制
 
-- 正式产品里的实时能力仍未实现：没有接入抓音、识别、翻译、悬浮窗、控制/设置界面；`experiments/` 只是证据代码。
-- 识别引擎已由阶段 B 推荐 Whisper，但**等待你最终选型**；延迟/准确率仍只基于小规模 TTS 样音。
+- 正式 QML 界面/悬浮窗/翻译/设置/安装包尚未实现；实时识别目前通过 sidecar + 无 UI 客户端/C++ 探针验收，还没有接入主窗口。
+- 识别已选定 Whisper 并接入正式 sidecar；延迟/准确率仍主要基于小规模清晰 TTS 样音，真实噪声/会议素材未测。
 - 多语言：你已选日语、韩语为优先扩展语言；需求与设计不限于中英；本轮仅实测中英，日/韩未测。
 - 只验证了 dev 构建；`release` preset 已配置但本阶段未验收。
 - 默认 Qt / VS / CMake / Ninja 路径是这台机器的布局；换机器请改 `CMakePresets.json` 或设上表环境变量。
-- 正式 sidecar 代码仍只用标准库；`.venv` 已为阶段 B 安装 faster-whisper、sherpa-onnx、PyAudioWPatch 等，并在 `data/models/` 下载约 2.1GB 模型（均不入库）。CUDA 运行库目前借用系统 Python 的 `torch\lib` DLL（临时方案，正式打包需解决）。
+- 正式 sidecar 已使用 faster-whisper、PyAudioWPatch、numpy、soxr；sherpa-onnx/jiwer/psutil 等阶段 B 实验依赖仍在同一 `pyproject.toml`。`data/models/` 约 2.1GB（不入库）；CUDA 运行库目前借用系统 Python 的 `torch\lib` DLL（临时方案，正式打包需解决）。CPU 回退未做实时速度验收。
 - 测试音频安全：所有实验只允许使用 `扬声器 (2- Realtek(R) Audio)` 耳机端点，禁止向 EDIFIER M25 等其它设备播放；实验代码有精确白名单。
 - `--screenshot` 固定等待 1.6 秒后抓取窗口，仅用于开发存档；`--smoke-test` 不加载 QML。
+- `--realtime-probe` 是开发探针（只允许耳机端点、需外部播放），不是产品功能；PowerShell 下建议重定向 stdout 到文件读取完整输出（GUI 子系统控制台捕获不稳定）。
+- 设备热插拔/自动跟随、术语提示词、partial 抖动优化、翻译、悬浮窗均在后续阶段。
 - 独占全屏游戏、DRM/受保护内容不保证支持；首版不做全局热键、系统托盘、历史回看。
 
 ## 文档
 
 - [REQUIREMENTS.md](docs/REQUIREMENTS.md)：修订后的需求基线与验收口径
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)：当前框架、目标架构、边界与风险
-- [IPC_PROTOCOL.md](docs/IPC_PROTOCOL.md)：JSON-lines 协议 v1 + 实时消息方向草案
+- [IPC_PROTOCOL.md](docs/IPC_PROTOCOL.md)：JSON-lines 协议 v1（实时会话接口已实现）
 - [STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)：阶段 B 实测报告（含推荐与待决定项）
+- [PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)：阶段 C 验收记录、命令、数据与已知问题
 - [ROADMAP.md](docs/ROADMAP.md)：阶段 B–F、语言路线与待决定事项
 - [experiments/README.md](experiments/README.md)：阶段 B 实验代码、复现步骤与安全规则
 

@@ -1,6 +1,6 @@
 # 阶段 B 报告 — 实时识别路线实测对比
 
-> 日期：2026-12-19 · 状态：**阶段 B 完成，等待用户选定引擎；阶段 C 尚未开始**
+> 日期：2026-12-19 · 状态：**阶段 B 完成**；后续：用户已选 Whisper 路线，阶段 C 已按该路线完成接入与验收（见 [PHASE_C_VERIFICATION.md](PHASE_C_VERIFICATION.md)）。本报告保留为当时的选型依据。
 > 配套代码与复现步骤：[experiments/README.md](../experiments/README.md)
 > 原始数据：`data/runs/summary.json`、`data/runs/*.json`（均在 `data/` 下，已 gitignore）
 
@@ -183,6 +183,8 @@
 - 真实噪声/音乐/会议素材、日语/韩语样音、10 分钟以上稳定性、Ollama 翻译并发的显存与延迟测试。
 
 ## 7. 待你决定
+
+> 后续进展：用户已选择 **Whisper 路线**；阶段 C 已完成。以下保留为阶段 B 结束时的待决记录。
 
 1. **阶段 C 默认引擎**：Whisper（推荐）还是 sherpa multi2025？（也可以选择“Whisper 默认 + 后续评估 sherpa 降级”。）
 2. 是否接受阶段 B 的样本与结论仍属小规模（中英各一条 TTS）：阶段 C 是否先用更多真实场景素材补测再定最终默认值？
