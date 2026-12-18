@@ -1,0 +1,26 @@
+# Build output
+/build/
+/out/
+/dist/
+
+# Python
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# IDE
+/.qtcreator/
+/.idea/
+/.vscode/
+*.user
+CMakeUserPresets.json
+
+# Runtime data and models
+/data/
+/models/
+*.log
+
+# OS
+Thumbs.db
+Desktop.ini
