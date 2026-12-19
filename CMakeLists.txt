@@ -75,6 +75,7 @@ qt_add_resources(STTSubtitles "app_icons"
         assets/icons/subtitle.svg
         assets/icons/translate.svg
         assets/icons/voiceprint.svg
+        assets/icons/device.svg
 )
 
 include(CTest)

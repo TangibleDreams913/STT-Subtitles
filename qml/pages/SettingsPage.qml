@@ -77,12 +77,12 @@ Item {
 
             Repeater {
                 model: [
-                    { name: "voiceprint", title: qsTr("声音来源"), desc: qsTr("选择电脑正在播放声音的设备") },
-                    { name: "language", title: qsTr("识别语言"), desc: qsTr("自动检测，或指定要识别的语言") },
-                    { name: "translate", title: qsTr("实时翻译"), desc: qsTr("原文先显示，译文随后补上") },
-                    { name: "settings", title: qsTr("翻译引擎"), desc: qsTr("优先使用本机模型完成翻译") },
-                    { name: "appearance", title: qsTr("字幕外观"), desc: qsTr("调整字号、位置、透明度与背景") },
-                    { name: "subtitle", title: qsTr("悬浮字幕"), desc: qsTr("置顶显示、锁定穿透与显示行数") }
+                    { iconName: "device", title: qsTr("声音来源"), desc: qsTr("选择电脑正在播放声音的设备") },
+                    { iconName: "language", title: qsTr("识别语言"), desc: qsTr("自动检测，或指定要识别的语言") },
+                    { iconName: "translate", title: qsTr("实时翻译"), desc: qsTr("原文先显示，译文随后补上") },
+                    { iconName: "settings", title: qsTr("翻译引擎"), desc: qsTr("优先使用本机模型完成翻译") },
+                    { iconName: "appearance", title: qsTr("字幕外观"), desc: qsTr("调整字号、位置、透明度与背景") },
+                    { iconName: "subtitle", title: qsTr("悬浮字幕"), desc: qsTr("置顶显示、锁定穿透与显示行数") }
                 ]
 
                 delegate: Rectangle {
@@ -109,7 +109,7 @@ Item {
                             anchors.centerIn: parent
                             width: 23
                             height: 23
-                            name: modelData.name
+                            name: modelData.iconName
                             color: root.theme.navIconActive
                         }
                     }
