@@ -31,11 +31,11 @@ Item {
             border.width: 1
             border.color: root.theme.borderColor
 
-            NavIcon {
+            Icon {
                 anchors.centerIn: parent
                 width: 23
                 height: 23
-                kind: "history"
+                name: "history"
                 color: root.theme.navIconActive
             }
         }
@@ -91,11 +91,11 @@ Item {
                     border.width: 1
                     border.color: root.theme.borderColor
 
-                    NavIcon {
+                    Icon {
                         anchors.centerIn: parent
                         width: 38
                         height: 38
-                        kind: "history"
+                        name: "history"
                         color: root.theme.mutedText
                     }
                 }

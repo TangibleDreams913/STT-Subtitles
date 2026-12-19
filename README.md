@@ -42,8 +42,8 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 参照 `F:\TrashGo\TrashGo` 的整体结构重新搭了 `qml/Main.qml`，但**只借鉴结构与交互思路，不复制素材/字体/代码**：
 
 - **布局**：1280×810（最小 1080×680）；240px 侧边栏 + 80px 顶部栏 + Loader 页面区；中性渐变背景 + 半透明 bar 与卡片（参考 GarbagePage 的 `theme.card` / `borderColor` / 内嵌面板层次）。
-- **侧边栏**：品牌区（ST 徽标 + STT Subtitles + “本地实时字幕”）、分隔线、3 个导航项（实时字幕 / 历史记录 / 设置）；按钮为圆角 pill，带 hover/press 颜色过渡与 `Behavior` 动画；图标用 Canvas 画成可随 Theme 着色的线性图标（`qml/components/NavIcon.qml`）。
-- **顶部栏**：高度 80，居中大标题（36px、DemiBold、字距 4），标题跟随当前页（实时字幕/历史记录/设置），底部细分隔线。
+- **侧边栏**：品牌区（ST 徽标 + STT Subtitles + “本地实时字幕”）、分隔线、3 个导航项（实时字幕 / 历史记录 / 设置）；按钮为圆角 pill，带 hover/press 颜色过渡与 `Behavior` 动画；图标用通用 `Icon` 封装（`qml/components/Icon.qml`，`Image` + `ColorOverlay`，`name` 对应 `assets/icons/<name>.svg`）。
+- **顶部栏**：高度 80，左对齐标题（36px、DemiBold、字距 4），标题跟随当前页（实时字幕/历史记录/设置），底部细分隔线。
 - **Loader 动态加载**：`currentTab` → `Loader.source: pageSource(currentTab)`，`asynchronous: true`；切换时页面淡入（140ms）；`pages/LivePage.qml`、`HistoryPage.qml`、`SettingsPage.qml` 为三个独立页面。模仿 TrashGo 的 `Loader` 分页模式，但用数据驱动 navModel + Repeater，便于扩展。
 - **用户向页面内容**（不再是工程自检信息）：
   - `LivePage`：仿 GarbagePage 的左右两张半透明大卡 + 底部步骤条。左卡是“实时字幕”引导（波形、说明、三个特点标签、语音识别就绪状态）；右卡是“字幕预览”空态（等待声音、说明、柔和的字幕占位条、隐私提示）。
@@ -52,6 +52,7 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
   - 页面中**不显示** worker、协议、Loader、页面文件名、引擎型号等开发/架构文案；“页面加载中…”仅作为普通的加载提示。
 - **侧栏底部状态**：只保留用户向的“语音识别已就绪 / 正在准备语音识别… / 语音识别暂不可用”，不再显示 worker 版本与协议号。
 - **配色由你决定**：颜色/圆角/字号/间距集中在 `qml/theme/Theme.qml`（新增 `card`、`highOpacityCard`、`highlightedCard`、`borderColor`；以及 bar、navHighlighted、navHover、navPressed、navIcon 等 token）。
+- **图标资源**：SVG 放在 `assets/icons/`，文件名 = `Icon.name`；CMake 注册为 `qrc:/icons/<name>.svg`，没有映射表。图标使用位置与新增步骤见 [assets/icons/README.md](assets/icons/README.md)。
 - **当前是静态视觉稿**：侧栏/顶栏/Loader 切换可操作；实时开始/停止、设备与语言选择、设置控件尚未接入，因此页面里没有放假按钮。实时控制与翻译接入后再补交互。
 - **开发用参数**：`--ui-tab 0|1|2` 可打开指定页面（仅截图/调试用）；`--screenshot` 仍可用。
 
@@ -90,7 +91,7 @@ STT Subtitles/
 ├─ qml/
 │  ├─ Main.qml               UI 试验：侧边栏 + 顶部栏 + Loader 动态加载
 │  ├─ theme/Theme.qml        中性主题 token（等你定配色）
-│  ├─ components/            SidebarButton、NavIcon、InfoCard
+│  ├─ components/            SidebarButton、Icon、WaveMark
 │  └─ pages/                 LivePage、HistoryPage、SettingsPage（占位页）
 ├─ backend/
 │  ├─ stt_worker/

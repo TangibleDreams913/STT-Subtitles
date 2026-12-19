@@ -54,11 +54,11 @@ Item {
                 border.width: 1
                 border.color: root.theme.borderColor
 
-                NavIcon {
+                Icon {
                     anchors.centerIn: parent
                     width: 23
                     height: 23
-                    kind: "live"
+                    name: "subtitle"
                     color: root.theme.navIconActive
                 }
             }
@@ -229,11 +229,11 @@ Item {
                 border.width: 1
                 border.color: root.theme.borderColor
 
-                NavIcon {
+                Icon {
                     anchors.centerIn: parent
                     width: 23
                     height: 23
-                    kind: "live"
+                    name: "subtitle"
                     color: root.theme.navIconActive
                 }
             }

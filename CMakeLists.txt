@@ -10,7 +10,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Core5Compat)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -36,11 +36,13 @@ target_link_libraries(STTSubtitles PRIVATE
     Qt6::Gui
     Qt6::Quick
     Qt6::QuickControls2
+    Qt6::Svg
+    Qt6::Core5Compat
 )
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS "Main.qml")
 set_source_files_properties(qml/theme/Theme.qml PROPERTIES QT_RESOURCE_ALIAS "theme/Theme.qml")
-set_source_files_properties(qml/components/NavIcon.qml PROPERTIES QT_RESOURCE_ALIAS "components/NavIcon.qml")
+set_source_files_properties(qml/components/Icon.qml PROPERTIES QT_RESOURCE_ALIAS "components/Icon.qml")
 set_source_files_properties(qml/components/SidebarButton.qml PROPERTIES QT_RESOURCE_ALIAS "components/SidebarButton.qml")
 set_source_files_properties(qml/components/WaveMark.qml PROPERTIES QT_RESOURCE_ALIAS "components/WaveMark.qml")
 set_source_files_properties(qml/pages/LivePage.qml PROPERTIES QT_RESOURCE_ALIAS "pages/LivePage.qml")
@@ -53,12 +55,26 @@ qt_add_qml_module(STTSubtitles
     QML_FILES
         qml/Main.qml
         qml/theme/Theme.qml
-        qml/components/NavIcon.qml
+        qml/components/Icon.qml
         qml/components/SidebarButton.qml
         qml/components/WaveMark.qml
         qml/pages/LivePage.qml
         qml/pages/HistoryPage.qml
         qml/pages/SettingsPage.qml
+)
+
+qt_add_resources(STTSubtitles "app_icons"
+    PREFIX "/icons"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
+    FILES
+        assets/icons/appearance.svg
+        assets/icons/fallback.svg
+        assets/icons/history.svg
+        assets/icons/language.svg
+        assets/icons/settings.svg
+        assets/icons/subtitle.svg
+        assets/icons/translate.svg
+        assets/icons/voiceprint.svg
 )
 
 include(CTest)

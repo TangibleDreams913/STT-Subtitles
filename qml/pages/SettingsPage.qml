@@ -31,11 +31,11 @@ Item {
             border.width: 1
             border.color: root.theme.borderColor
 
-            NavIcon {
+            Icon {
                 anchors.centerIn: parent
                 width: 23
                 height: 23
-                kind: "settings"
+                name: "settings"
                 color: root.theme.navIconActive
             }
         }
@@ -77,12 +77,12 @@ Item {
 
             Repeater {
                 model: [
-                    { kind: "sound", title: qsTr("声音来源"), desc: qsTr("选择电脑正在播放声音的设备") },
-                    { kind: "language", title: qsTr("识别语言"), desc: qsTr("自动检测，或指定要识别的语言") },
-                    { kind: "translate", title: qsTr("实时翻译"), desc: qsTr("原文先显示，译文随后补上") },
-                    { kind: "settings", title: qsTr("翻译引擎"), desc: qsTr("优先使用本机模型完成翻译") },
-                    { kind: "appearance", title: qsTr("字幕外观"), desc: qsTr("调整字号、位置、透明度与背景") },
-                    { kind: "live", title: qsTr("悬浮字幕"), desc: qsTr("置顶显示、锁定穿透与显示行数") }
+                    { name: "voiceprint", title: qsTr("声音来源"), desc: qsTr("选择电脑正在播放声音的设备") },
+                    { name: "language", title: qsTr("识别语言"), desc: qsTr("自动检测，或指定要识别的语言") },
+                    { name: "translate", title: qsTr("实时翻译"), desc: qsTr("原文先显示，译文随后补上") },
+                    { name: "settings", title: qsTr("翻译引擎"), desc: qsTr("优先使用本机模型完成翻译") },
+                    { name: "appearance", title: qsTr("字幕外观"), desc: qsTr("调整字号、位置、透明度与背景") },
+                    { name: "subtitle", title: qsTr("悬浮字幕"), desc: qsTr("置顶显示、锁定穿透与显示行数") }
                 ]
 
                 delegate: Rectangle {
@@ -105,11 +105,11 @@ Item {
                         border.width: 1
                         border.color: root.theme.borderColor
 
-                        NavIcon {
+                        Icon {
                             anchors.centerIn: parent
                             width: 23
                             height: 23
-                            kind: modelData.kind
+                            name: modelData.name
                             color: root.theme.navIconActive
                         }
                     }

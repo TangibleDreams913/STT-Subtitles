@@ -7,7 +7,7 @@ Button {
     id: root
 
     property Theme theme: Theme {}
-    property string iconKind: "live"
+    property string iconName: "fallback"
 
     implicitHeight: 48
     padding: 0
@@ -35,9 +35,9 @@ Button {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 15
 
-            NavIcon {
+            Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                kind: root.iconKind
+                name: root.iconName
                 color: root.highlighted ? root.theme.navIconActive : root.theme.navIcon
 
                 Behavior on color {

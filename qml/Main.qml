@@ -52,9 +52,9 @@ ApplicationWindow {
 
     ListModel {
         id: navModel
-        ListElement { title: "实时字幕"; iconKind: "live" }
-        ListElement { title: "历史记录"; iconKind: "history" }
-        ListElement { title: "设置"; iconKind: "settings" }
+        ListElement { title: "实时字幕"; iconName: "subtitle" }
+        ListElement { title: "历史记录"; iconName: "history" }
+        ListElement { title: "设置"; iconName: "settings" }
     }
 
     Rectangle {
@@ -158,7 +158,7 @@ ApplicationWindow {
                             width: navColumn.width
                             height: 48
                             text: model.title
-                            iconKind: model.iconKind
+                            iconName: model.iconName
                             theme: root.theme
                             highlighted: root.currentTab === index
                             onClicked: root.currentTab = index
