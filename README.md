@@ -4,8 +4,8 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 
 > **方向已于 2026-12-19 修订**：本项目的目标是——实时抓取电脑正在播放的声音，在本机做语音识别，并在置顶悬浮窗中显示字幕；首版包含实时中英双语字幕，语言架构支持扩展到中英之外。此前“把文件批量转成可编辑/可导出字幕”的路线**暂缓**，相关框架代码保留。
 >
-> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」已完成；阶段 D「翻译」按用户要求暂停。当前先做 UI 试验：仿 TrashGo 的 Loader 动态加载页面 + 侧边栏 + 顶部栏（中性配色）。**
-> 需求基线见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，实测报告见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)，阶段 C 验收见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)。
+> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」、阶段 D「实时翻译（后端）」已完成。** 用户正在负责 QML 视觉/页面/图标改造（已换成通用 `Icon` + SVG 资源）；实时 UI 接线、悬浮窗、设置持久化与安装包尚未完成。
+> 需求基线见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，实测报告见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)，阶段 C 验收见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)，阶段 D 验收见 [docs/PHASE_D_VERIFICATION.md](docs/PHASE_D_VERIFICATION.md)。
 
 ![UI 试验：侧边栏 + 顶部栏 + Loader 页面](docs/screenshots/ui-sidebar-topbar.png)
 
@@ -23,17 +23,19 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 - **隐私**：系统音频只在本机处理；默认不使用云端
 
 实时识别已完成实测对比，用户选定 **Whisper 路线**（faster-whisper `large-v3-turbo` + Silero VAD，GPU）；sherpa-onnx 仅保留为实验对比与潜在 CPU 备选。
+翻译后端（阶段 D）已接本机 **Ollama**：只翻译 final、原文先出/译文异步后到、FIFO 队列/去重/重试/失败降级；默认超时 90s，真实冒烟使用本机 `llama3.2:3b`。UI 尚未接入翻译。
 
 ## 现在能做什么
 
 - **正式 sidecar 实时识别（无 UI）**：`audio.listDevices` 枚举 WASAPI loopback 输出设备；`session.start` / `session.stop` 管理单会话；事件 `session.state`、`subtitle.partial`、`subtitle.final`；GPU 优先、CPU 回退；静音不产字且可及时停止；模型常驻复用。
+- **实时翻译后端（无 UI）**：`translation.listModels` 查询 Ollama 已装模型；`session.start.translation` 开启翻译；事件 `translation.final` / `translation.error`；Ollama 不可达/模型不存在只报非致命错误，原文与识别不中断。真实 `llama3.2:3b` 中→英/英→中已通过，见 [阶段 D 验收](docs/PHASE_D_VERIFICATION.md)。
 - **无 UI 验收客户端**：`experiments/realtime_console.py` 启动正式 worker，可选通过耳机播放 TTS 样音并环回抓取，实时打印字幕；已跑通中文与英文。
 - **C++ 探针**：`--realtime-probe --language zh --seconds 58` 经正式 `WorkerClient` 收到会话与字幕事件（只允许耳机端点）；QML/typed 绑定留到阶段 E。
 - **UI 试验版（Loader 动态加载）**：主窗口改为侧边栏（实时字幕/历史记录/设置）+ 顶部栏 + `Loader` 异步页面；三个页面是用户向的静态视觉稿，切换时顶栏标题与侧栏高亮联动；侧栏底部只显示语音识别就绪状态。
 - 开发用 `--smoke-test`、`--screenshot <path>`；`run.ps1` 构建/启动链路不变。
-- 自动化测试：**pytest 29 项**（旧 8 + 阶段 C 新增 21）、Qt Test 1 项；真实环路/静音/重启/错误/10 分钟 soak 见验收文档。
+- 自动化测试：**pytest 53 项**（阶段 C 29 + 阶段 D 新增 24）、Qt Test 1 项；真实环路/翻译/静音/重启/错误/10 分钟 soak 见验收文档。
 
-**还没有**：Ollama 翻译、悬浮字幕窗、正式控制/设置界面（当前只是占位页）、设置持久化、安装包；QML 还未接实时会话。
+**还没有**：悬浮字幕窗、正式控制/设置界面（QML 仍由用户改造中，页面还是静态稿）、实时 UI 接线、设置持久化、安装包；本地专用翻译引擎、`translation.retry`、日/韩质量验证也未做。Ollama 翻译后端本身已可用（无 UI）。
 
 此前文件工作流的“拖拽上传、批量队列、字幕编辑、SRT/VTT 导出、历史记录”也不在当前版本中（暂缓）。
 
@@ -66,12 +68,13 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 |---|---|---|
 | 桌面外壳与界面 | C++20 + Qt 6.10.2（Qt Quick / QML；`QQuickStyle::setStyle("Basic")`）；UI 试验：侧栏/顶栏/Loader 占位页 | 正式页面与悬浮窗（无边框/置顶/点击穿透）；QtMultimedia 已安装，当前未使用 |
 | 构建 | CMake 3.30.5 + Ninja 1.12.1 + MSVC 2022 x64 | 安装包（阶段 F） |
-| Python sidecar | Python 3.12 + uv；已实现 PyAudioWPatch loopback 采集、Whisper 实时识别、会话管理（`audio/asr_whisper/session/languages`）；阶段 B 实验依赖仍在 `pyproject.toml` | 阶段 D 接入翻译；打包前再拆分生产/实验依赖 |
-| 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1）；`audio.listDevices`、`session.start/stop`、`session.state`、`subtitle.partial/final` 已实现 | 翻译事件（阶段 D），typed QML 绑定（阶段 E） |
+| Python sidecar | Python 3.12 + uv；已实现 loopback 采集、Whisper 实时识别、会话管理、Ollama 翻译（`audio/asr_whisper/session/languages/translation`）；阶段 B 实验依赖仍在 `pyproject.toml` | 阶段 E UI 接线；打包前再拆分生产/实验依赖 |
+| 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1）；`audio.listDevices`、`translation.listModels`、`session.start/stop`、`session.state`、`subtitle.partial/final`、`translation.final/error` 已实现 | typed QML 绑定（阶段 E） |
 | 识别 | **已选并接入 Whisper 路线**：`faster-whisper large-v3-turbo` + Silero VAD，CUDA float16 / CPU int8 回退；模型在 `data/models/`（gitignore） | 术语提示/partial 体验优化；日/韩样音质量验证 |
-| 翻译 | 未实现 | 先接本机 Ollama；本地专用引擎预留 |
+| 翻译 | **后端已实现**：Ollama（本机 `127.0.0.1:11434`，标准库 HTTP，90s 超时）；只翻 final、FIFO 队列、去重、重试、失败降级；`llama3.2:3b` 真实冒烟通过 | UI 接线、`translation.retry`、会话内切模型/目标、本地专用引擎预留、日/韩质量验证 |
 
 阶段 B 对比了 `faster-whisper` 与 `sherpa-onnx`；阶段 C 将 Whisper 路线接入正式 sidecar，并用 `PyAudioWPatch` 完成 WASAPI loopback 采集（回调 + 有界队列，静音时不会卡住 stop）。详见 [实测报告](docs/STT_ENGINE_COMPARISON.md) 与 [阶段 C 验收](docs/PHASE_C_VERIFICATION.md)。
+阶段 D 加入 Ollama 翻译后端与文本级真实探针，详见 [阶段 D 验收](docs/PHASE_D_VERIFICATION.md)。
 
 > **测试音频安全（用户要求）**：所有测试的播放与抓音只允许使用 **`扬声器 (2- Realtek(R) Audio)`** 耳机端点；不得向 **EDIFIER M25** 或其他输出设备播放。实验代码用精确端点名硬白名单，违规选择会直接拒绝。
 
@@ -99,9 +102,11 @@ STT Subtitles/
 │  │  ├─ audio.py            WASAPI loopback 枚举、选择、回调采集、16k 重采样
 │  │  ├─ asr_whisper.py      WhisperRuntime + VAD 分段/partial/final 引擎
 │  │  ├─ session.py          单会话状态机、线程、停止、错误分类
-│  │  ├─ languages.py        语言注册表（13 项，可扩展）
+│  │  ├─ languages.py        语言/翻译目标注册表（13 项，可扩展）
+│  │  ├─ translation.py      Ollama 客户端、翻译配置/目标解析、FIFO 队列/缓存/重试
 │  │  └─ cuda_runtime.py     开发期 CUDA DLL 搜索路径
-│  └─ tests/                 pytest 29 项：协议、音频、语言、会话、worker 实时映射
+│  └─ tests/                 pytest 53 项：协议、音频、语言、会话、翻译、worker 实时映射
+├─ assets/icons/             SVG 图标（文件名 = Icon.name = qrc:/icons/<name>.svg）
 ├─ experiments/              阶段 B 对比 + 阶段 C 验收客户端/检查（详见其 README）
 ├─ tests/
 │  ├─ CMakeLists.txt
@@ -212,6 +217,16 @@ $env:QT_FORCE_STDERR_LOGGING = "1"
 - **10 分钟 loopback soak**：600s 完整运行，exit 0；期间系统有其他程序播放声（不是验收播放），产出 45 finals / 109 partials，同时覆盖持续事件流；RSS 模型加载后 ~696MB → ~742–744MB 后趋稳（240s 742.4 → 599s 742.7MB）。纯静音另以 8s 与 `phase_c_checks` 验证无字幕。详见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)。
 - **自动化**：pytest **29 passed**、ctest **1/1**、build/smoke 通过。完整记录与原始数据 `.json` 见验收文档。
 
+## 阶段 D 验收摘要（2026-12-20）
+
+- **范围**：翻译后端（Ollama）+ 协议 + 会话集成 + 测试/探针；**未改 C++/QML**（UI 由用户自行改造）。
+- **实现**：`translation.py`（`OllamaTranslator` 标准库 HTTP、`TranslationQueue` FIFO、LRU 去重、1 次重试、90s 超时、2s 停止宽限）；`translation.listModels`、`session.start.translation`、`translation.final/error`、`subtitle.final.language`；失败降级只显示原文，不阻塞识别。
+- **自动化**：pytest **53 passed**（阶段 C 29 → +24）；`compileall` 通过；Ollama HTTP 行为用本地假 HTTP 服务单测，不依赖真实模型。
+- **真实 `llama3.2:3b`**（文本级，假音频/假 ASR → 正式 SessionManager，不播放声音）：中→英、英→中各 3 句全部成功、顺序正确、会话正常停止；热态 service 77–125ms，端到端（含排队）79–280ms；`ollama stop` 后冷启动首句 service 2406ms；更早一次极端冷启动约 58s，默认超时已放宽至 90s。
+- **故障路径**：模型不存在 → 3 条原文正常 + 3 条 `translation_model_not_found`；地址不可达 → `translation_unavailable`；未选模型 → 会话级 `translation_model_required`；会话均能正常停止，不进入 `session.error`。
+- **正式 worker**：`translation.listModels` 真实子进程返回 18 个本机模型（含 `llama3.2:3b`）；静音会话带翻译配置启动/停止 `CONSOLE_OK`（0 finals / 0 translation，exit 0，RSS 峰值 693.8MB，无播放）。
+- **未做**：真实音频环路+翻译（需 UI 接线后按耳机白名单另行验收）、`translation.retry`、会话内切换模型/目标、本地引擎、日/韩质量、翻译 UI。完整记录见 [docs/PHASE_D_VERIFICATION.md](docs/PHASE_D_VERIFICATION.md)。
+
 ## 框架回归验证（2026-12-19，阶段 C 后复跑）
 
 | 检查 | 结果 |
@@ -224,11 +239,11 @@ $env:QT_FORCE_STDERR_LOGGING = "1"
 | `.\scripts\run.ps1 --screenshot ...` | `SCREENSHOT_OK sidecar=ready`，生成 1100×720 截图 |
 | QML 警告 | 开启 `QT_FORCE_STDERR_LOGGING=1` 后未见 QML 警告 |
 
-以上回归包含框架与阶段 C 的 sidecar 自动化测试；QML 界面/悬浮窗/翻译尚未接入。
+以上回归为阶段 C 时点的记录；阶段 D 的测试与真实探针见上一节。QML 界面/悬浮窗/翻译 UI 尚未接入。
 
 ## 已知限制
 
-- 正式 QML 界面/悬浮窗/翻译/设置/安装包尚未实现；实时识别目前通过 sidecar + 无 UI 客户端/C++ 探针验收，还没有接入主窗口。
+- 正式 QML 界面/悬浮窗/翻译 UI/设置/安装包尚未实现；实时识别与翻译目前通过 sidecar + 无 UI 客户端/C++ 探针/探针脚本验收，还没有接入主窗口（QML 由用户改造中）。
 - 识别已选定 Whisper 并接入正式 sidecar；延迟/准确率仍主要基于小规模清晰 TTS 样音，真实噪声/会议素材未测。
 - 多语言：你已选日语、韩语为优先扩展语言；需求与设计不限于中英；本轮仅实测中英，日/韩未测。
 - 只验证了 dev 构建；`release` preset 已配置但本阶段未验收。
@@ -237,16 +252,18 @@ $env:QT_FORCE_STDERR_LOGGING = "1"
 - 测试音频安全：所有实验只允许使用 `扬声器 (2- Realtek(R) Audio)` 耳机端点，禁止向 EDIFIER M25 等其它设备播放；实验代码有精确白名单。
 - `--screenshot` 固定等待 1.6 秒后抓取窗口，仅用于开发存档；`--smoke-test` 不加载 QML。
 - `--realtime-probe` 是开发探针（只允许耳机端点、需外部播放），不是产品功能；PowerShell 下建议重定向 stdout 到文件读取完整输出（GUI 子系统控制台捕获不稳定）。
-- 设备热插拔/自动跟随、术语提示词、partial 抖动优化、翻译、悬浮窗均在后续阶段。
+- 翻译后端限制：只翻 final；`auto` 目标只支持中↔英（日/韩等需显式目标）；目标/模型会话内固定；单队列串行，慢 Ollama 会积压（`latencyMs` 含排队、`serviceMs` 为实际耗时）；冷启动可能数秒到数十秒；不自动下载/启动 Ollama；错误消息为英文诊断文本；未做 `translation.retry`、本地引擎、日/韩真实质量与真实音频+翻译环路验收。
+- 设备热插拔/自动跟随、术语提示词、partial 抖动优化、悬浮窗均在后续阶段。
 - 独占全屏游戏、DRM/受保护内容不保证支持；首版不做全局热键、系统托盘、历史回看。
 
 ## 文档
 
 - [REQUIREMENTS.md](docs/REQUIREMENTS.md)：修订后的需求基线与验收口径
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)：当前框架、目标架构、边界与风险
-- [IPC_PROTOCOL.md](docs/IPC_PROTOCOL.md)：JSON-lines 协议 v1（实时会话接口已实现）
+- [IPC_PROTOCOL.md](docs/IPC_PROTOCOL.md)：JSON-lines 协议 v1（实时会话 + 翻译接口均已实现）
 - [STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)：阶段 B 实测报告（含推荐与待决定项）
 - [PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)：阶段 C 验收记录、命令、数据与已知问题
+- [PHASE_D_VERIFICATION.md](docs/PHASE_D_VERIFICATION.md)：阶段 D 翻译后端验收记录、真实探针数据、故障路径与限制
 - [ROADMAP.md](docs/ROADMAP.md)：阶段 B–F、语言路线与待决定事项
 - [experiments/README.md](experiments/README.md)：阶段 B 实验代码、复现步骤与安全规则
 

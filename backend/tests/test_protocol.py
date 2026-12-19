@@ -162,11 +162,18 @@ def test_capabilities_shape_and_utf8(worker: WorkerProcess) -> None:
     assert {"auto", "zh", "en", "ja", "ko"}.issubset(language_codes)
     assert len(language_codes) > 2
     translation = result["engines"]["translation"]
-    assert translation["status"] == "planned"
+    assert translation["status"] == "available"
+    assert translation["defaultEngine"] == "ollama"
+    assert translation["defaultTargetLanguage"] == "auto"
+    assert translation["defaultUrl"].startswith("http://")
+    target_codes = {language["code"] for language in translation["targetLanguages"]}
+    assert {"auto", "zh", "en", "ja", "ko"}.issubset(target_codes)
     assert {engine["id"] for engine in translation["engines"]} == {"ollama", "local"}
     labels = {engine["id"]: engine["label"] for engine in translation["engines"]}
     assert labels["ollama"] == "Ollama 大模型翻译"
     assert labels["local"] == "本地引擎翻译（预留）"
+    statuses = {engine["id"]: engine["status"] for engine in translation["engines"]}
+    assert statuses == {"ollama": "available", "local": "planned"}
 
 
 def test_unknown_method_keeps_worker_alive(worker: WorkerProcess) -> None:

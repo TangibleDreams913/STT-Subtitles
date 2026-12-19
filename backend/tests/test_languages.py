@@ -2,10 +2,14 @@ import pytest
 
 from stt_worker.languages import (
     DEFAULT_LANGUAGE,
+    DEFAULT_TARGET_LANGUAGE,
     UnsupportedLanguageError,
     language_codes,
     list_languages,
+    list_target_languages,
     normalize_language,
+    normalize_target_language,
+    resolve_target_language,
 )
 
 
@@ -33,3 +37,22 @@ def test_unknown_language_is_rejected() -> None:
         normalize_language("xx-not-a-language")
     with pytest.raises(UnsupportedLanguageError):
         normalize_language(123)
+
+
+def test_target_language_registry_and_resolution() -> None:
+    targets = list_target_languages()
+    codes = [item["code"] for item in targets]
+    assert codes[0] == DEFAULT_TARGET_LANGUAGE == "auto"
+    assert {"auto", "zh", "en", "ja", "ko"}.issubset(set(codes))
+    assert len(codes) == len(set(codes))
+    assert normalize_target_language(None) == "auto"
+    assert normalize_target_language(" AUTo ") == "auto"
+    assert normalize_target_language(" JA ") == "ja"
+    assert resolve_target_language("zh", "auto") == "en"
+    assert resolve_target_language("en", "auto") == "zh"
+    assert resolve_target_language("ja", "auto") is None
+    assert resolve_target_language("auto", "auto") is None
+    assert resolve_target_language("ja", "en") == "en"
+    assert resolve_target_language("zh", "ja") == "ja"
+    with pytest.raises(UnsupportedLanguageError):
+        normalize_target_language("xx")

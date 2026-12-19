@@ -1,7 +1,7 @@
 # 路线图 — 实时系统音频悬浮字幕
 
-> 更新：2026-12-19（方向修订后）
-> 当前状态：**阶段 0「框架」、A「需求基线」、B「双引擎实测对比」、C「实时核心管线」已完成；阶段 D 按用户要求暂停。当前先做 UI 试验：仿 TrashGo 的 Loader 动态加载 + 侧边栏 + 顶部栏（占位页，中性配色）。**
+> 更新：2026-12-20
+> 当前状态：**阶段 0「框架」、A「需求基线」、B「双引擎实测对比」、C「实时核心管线」、D「实时翻译（后端）」已完成。** 用户正在负责 QML 视觉/页面改造（侧边栏/顶部栏/Loader/图标等）；实时 UI 接线、悬浮窗、设置持久化与安装包尚未完成。
 > 需求依据见 [REQUIREMENTS.md](REQUIREMENTS.md)。每个阶段都需项目所有者批准后实施。
 
 ## 方向
@@ -18,7 +18,7 @@
 | A · 需求基线 | 已完成 | `REQUIREMENTS.md`；README / ROADMAP / ARCHITECTURE / IPC 说明改写为实时方向 | 文档一致、现有测试仍全绿、文档提交 |
 | B · 引擎对比验证 | **已完成** | 环回抓音验证；faster-whisper 准实时 vs sherpa-onnx 流式 | 报告与推荐已出；用户已选 Whisper |
 | C · 实时核心管线 | **已完成** | 音频采集/回调缓冲/VAD/识别/字幕事件/会话管理/协议/无 UI 验收 | 控制台真实环路中英文通过；生命周期/错误/静音通过；10 分钟 soak 完成（期间有其它音频活动；RSS 稳定，详见 PHASE_C_VERIFICATION.md） |
-| D · 实时翻译 | **暂停，未开始** | Ollama 中英互译、目标语言切换、异步译文 | 原文先出、译文后补；双语对齐；Ollama 故障降级 |
+| D · 实时翻译 | **已完成（后端）** | Ollama 中英互译、目标语言解析/切换、异步译文、失败降级 | 原文先出、译文后补；FIFO 对齐；53 项测试；真实 `llama3.2:3b` 中→英/英→中 各 3 句成功，热态 service 77–125ms；模型缺失/不可达/超时路径通过；详见 PHASE_D_VERIFICATION.md |
 | E · 悬浮窗 + 控制/设置 UI | **试验中** | 先做侧边栏/顶部栏/Loader 占位页（仿 TrashGo 结构）；后续按用户设计实现正式页面与悬浮窗 | 等用户对 UI 试验反馈；再补正式控制/设置与悬浮窗验收 |
 | F · 安装包 | 未开始 | Inno Setup 等（待申请） | 安装→冷启动→转写/翻译→卸载 |
 
@@ -40,7 +40,7 @@
 
 - 新模块：`audio.py`（PyAudioWPatch loopback 回调采集、设备枚举/选择、16k 重采样）、`asr_whisper.py`（`WhisperRuntime` + 带 utteranceId/revision 的 VAD 分段引擎、CUDA→CPU 回退）、`session.py`（单会话状态机/线程/停止/错误映射）、`languages.py`（多语言注册表）、`cuda_runtime.py`（开发期 CUDA DLL 定位）。
 - 协议 v1 增量已实现：`audio.listDevices`、`session.start`、`session.stop`；事件 `session.state`、`subtitle.partial`、`subtitle.final`；线程安全 stdout writer；`session.start` 响应先于会话事件。
-- `capabilities.engines.asr.status = "available"`；语言表 13 项（auto/zh/en/ja/ko/es/fr/de/ru/pt/it/ar/hi）；翻译仍 `planned`。
+- `capabilities.engines.asr.status = "available"`；语言表 13 项（auto/zh/en/ja/ko/es/fr/de/ru/pt/it/ar/hi）；阶段 C 时翻译仍 `planned`（阶段 D 已实现，见下）。
 - 真实环路：中文（6 finals / 53 partials）与英文（5 finals / 39 partials）经耳机播放 → loopback → 正式 worker → 事件；内容与阶段 B 相当。
 - 静音 8s 无 partial/final；重启复用已加载模型（首次 listening 3.25s → 第二次 0.17s）；`session_busy`、`session_stop_timeout`、`model_unavailable`、`audio_device_unavailable` 等错误路径验证；shutdown during session 干净退出。
 - C++ `--realtime-probe --language zh --seconds 58` 真实环路：收到 `REALTIME_PROBE_OK finals=7 partials=45`；C++ 事件通路验证通过。QML/正式 UI 未改。
@@ -48,13 +48,18 @@
 - 测试：pytest 29 项通过（旧 8 + 新 21）；ctest 1/1；build/smoke 通过。
 - 未做：翻译、QML/悬浮窗/设置、安装包、日/韩质量验证；10 分钟 soak 的最终数值见 PHASE_C_VERIFICATION.md。
 
-## 阶段 D — 实时翻译
+## 阶段 D — 实时翻译（后端已完成，2026-12-20）
 
-- 统一翻译接口；先实现 **Ollama**（地址可配、模型列表来自本机 `ollama list`、首次由用户选模型）；本地专用引擎接口与置灰入口保留
-- 只翻译稳定后的 final 片段；原文先显示、译文异步随后；顺序队列、去重缓存、超时/重试、失败降级只显示原文
-- 识别语言与翻译目标都可切换；**语言列表可扩展，不只中英**（见“多语言路线”）
-- 验证：假翻译器单测；真实 Ollama 样音测试；对齐/顺序/延迟；停掉 Ollama 不拖垮识别
-- 风险：LLM 输出格式与延迟、字幕配对错位（严格校验 + 只翻 final + 顺序队列）
+**结果**：翻译后端已接入正式 sidecar；详见 [PHASE_D_VERIFICATION.md](PHASE_D_VERIFICATION.md) 与 [IPC_PROTOCOL.md](IPC_PROTOCOL.md)。**本轮未改 C++/QML**（用户正在自行做 UI）。
+
+- 新增 `backend/stt_worker/translation.py`：`OllamaTranslator`（标准库 HTTP，默认 `http://127.0.0.1:11434`，可用 `STT_OLLAMA_URL` / 请求 `url` 覆盖；单次超时 90s）、`TranslationConfig`、`TranslationQueue`。
+- 协议 v1 增量：`translation.listModels`；`session.start.translation {enabled, engine, model, targetLanguage, url?}`；事件 `translation.final` / `translation.error`；`subtitle.final.language`（Whisper 检测语言）。
+- 行为：只翻 final；原文先发、译文异步后到；FIFO 队列；LRU 去重缓存；可重试错误重试 1 次（0.25s 间隔）；失败降级只显示原文；`auto` = 中↔英，其它源语言需显式目标；同语种跳过。
+- 故障隔离：Ollama 不可达 / 模型不存在 / 未选模型都不让 `session.start` 失败，也不阻塞 ASR；逐句 `translation.error`（或会话级 `translation_model_required`）；`session.state` 仍 listening。
+- 停止：`finish()` final → 翻译队列最多等当前在途约 2s（排队未开始丢弃、迟到结果抑制）→ `stopped`；`session.stop` 仍约 5s 预算。
+- `capabilities.engines.translation` 更新为 `available`；`ollama` available、`local` planned（本地专用引擎仍预留）。
+- 验证：pytest **53 passed**（阶段 C 29 → +24）；真实 `llama3.2:3b` 中→英、英→中 各 3 句全部成功（热态 service 77–125ms；`ollama stop` 后冷启动首句 2406ms；更早一次极端冷启动约 58s，默认超时已放宽到 90s）；模型不存在 → 3 原文照常 + 3 `translation_model_not_found`；地址不可达 → `translation_unavailable`；正式 worker 静音会话带翻译配置正常启动/停止。
+- 未做：QML/UI 接线、`translation.retry`、会话内切换模型/目标、本地引擎实现、日/韩真实质量、播放音频的真实环路翻译验收（留待 UI/后续；本轮不播放声音）。
 
 ## 阶段 E — 悬浮窗 + 控制/设置界面
 
@@ -77,7 +82,7 @@
 - 识别语言与翻译目标都不能写死为中/英：设置与协议使用可扩展语言列表；识别语言可选“自动”或手动指定。
 - 首版先以中↔英验收（已有 TTS 样音）；**用户已选日语、韩语为优先扩展语言**；其他候选包括西班牙语、法语、德语等（具体验收顺序待确认）。
 - 各引擎对语言的支持不同（例如某些流式模型仅中英；Ollama 可处理多语言翻译）；阶段 B/C 选型时应把扩展语言的可行性纳入评估，避免后续被单一模型锁死。
-- 阶段 B 的实测只覆盖中英；Whisper 单一多语言模型更利于日/韩扩展，sherpa multi2025 不含韩语。日/韩样音与识别质量验证放在 C/D 阶段补充。
+- 阶段 B/C/D 的实测只覆盖中英；Whisper 单一多语言模型更利于日/韩扩展，sherpa multi2025 不含韩语。日/韩样音与识别/翻译质量验证尚未进行，留待后续补测。
 
 ## 暂缓（旧路线）
 
@@ -87,8 +92,8 @@
 
 ## 待用户决定
 
-1. 阶段 C 已按你选定的 Whisper 路线完成；阶段 D（实时翻译）待出详细计划并获批后开始。
-2. 日语、韩语已选为优先扩展语言；尚未做样音质量验证，计划在阶段 D 前/中补测（本机无日韩 SAPI 语音，可能用在线 TTS 或你提供的素材）。
+1. 阶段 D 翻译后端已完成；接下来是用户完成 QML 页面后接实时 UI（阶段 E：C++ typed 桥接/设备与语言选择/开始停止/悬浮窗/设置），再进入阶段 F 安装包。
+2. 日语、韩语已选为优先扩展语言；尚未做样音/识别/翻译质量验证（本机无日韩 SAPI 语音，可能用在线 TTS 或你提供的素材）。
 3. 本地专用翻译引擎的最终选型（Argos / NLLB / opus-mt / 其他）。
 4. 悬浮窗与设置窗口的 UI/配色/布局（阶段 E 前）；当前为中性占位。
 5. 阶段 F 的安装包工具（Inno Setup 是否可安装）与模型分发方式。

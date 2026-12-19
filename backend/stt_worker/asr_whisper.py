@@ -143,10 +143,18 @@ class WhisperRuntime:
         )
 
     def transcribe(self, audio: np.ndarray, *, language: str, partial: bool) -> str:
+        text, _detected = self.transcribe_detailed(
+            audio, language=language, partial=partial
+        )
+        return text
+
+    def transcribe_detailed(
+        self, audio: np.ndarray, *, language: str, partial: bool
+    ) -> tuple[str, str | None]:
         self.ensure_loaded()
         assert self._model is not None
         language_arg = None if language in ("auto", "", None) else language
-        segments, _info = self._model.transcribe(
+        segments, info = self._model.transcribe(
             audio,
             language=language_arg,
             beam_size=1 if partial else 5,
@@ -157,7 +165,13 @@ class WhisperRuntime:
             word_timestamps=False,
             vad_filter=False,
         )
-        return clean_text("".join(segment.text for segment in segments))
+        text = clean_text("".join(segment.text for segment in segments))
+        detected: str | None = None
+        if not partial:
+            raw_language = getattr(info, "language", None)
+            if isinstance(raw_language, str) and raw_language.strip():
+                detected = raw_language.strip().lower()
+        return text, detected
 
 
 def clean_text(text: str) -> str:
@@ -231,6 +245,21 @@ class WhisperStreamEngine:
                 groups.append([start, end])
         return [(g[0], g[1]) for g in groups]
 
+    def _transcribe_final(self, audio: np.ndarray) -> tuple[str, str | None]:
+        detailed = getattr(self.runtime, "transcribe_detailed", None)
+        if detailed is not None:
+            return detailed(audio, language=self.language, partial=False)
+        return self.runtime.transcribe(audio, language=self.language, partial=False), None
+
+    @staticmethod
+    def _final_event(
+        utterance_id: str, text: str, language: str | None
+    ) -> dict:
+        event: dict = {"type": "final", "utteranceId": utterance_id, "text": text}
+        if language:
+            event["language"] = language
+        return event
+
     def feed(self, chunk: np.ndarray) -> list[dict]:
         events: list[dict] = []
         if chunk.size == 0:
@@ -261,15 +290,11 @@ class WhisperStreamEngine:
                 audio_start = max(0, start - int(0.05 * SR))
                 audio_end = min(len(self._buffer), cut + int(0.08 * SR))
                 utterance_id = self._begin_utterance()
-                text = self.runtime.transcribe(
-                    self._buffer[audio_start:audio_end],
-                    language=self.language,
-                    partial=False,
+                text, detected = self._transcribe_final(
+                    self._buffer[audio_start:audio_end]
                 )
                 if text:
-                    events.append(
-                        {"type": "final", "utteranceId": utterance_id, "text": text}
-                    )
+                    events.append(self._final_event(utterance_id, text, detected))
                 self._buffer = self._buffer[cut:]
                 self._end_utterance()
                 continue
@@ -312,23 +337,17 @@ class WhisperStreamEngine:
                 audio_start = max(0, start - int(0.05 * SR))
                 audio_end = min(len(self._buffer), end + int(0.08 * SR))
                 utterance_id = self._begin_utterance()
-                text = self.runtime.transcribe(
-                    self._buffer[audio_start:audio_end],
-                    language=self.language,
-                    partial=False,
+                text, detected = self._transcribe_final(
+                    self._buffer[audio_start:audio_end]
                 )
                 if text:
-                    events.append(
-                        {"type": "final", "utteranceId": utterance_id, "text": text}
-                    )
+                    events.append(self._final_event(utterance_id, text, detected))
                 self._end_utterance()
         elif self._utterance_id is not None and self._last_partial_text:
             events.append(
-                {
-                    "type": "final",
-                    "utteranceId": self._utterance_id,
-                    "text": self._last_partial_text,
-                }
+                self._final_event(
+                    self._utterance_id, self._last_partial_text, None
+                )
             )
             self._end_utterance()
         self._buffer = np.zeros(0, dtype=np.float32)

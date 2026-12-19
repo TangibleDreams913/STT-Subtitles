@@ -19,12 +19,20 @@ from .audio import (
     LoopbackCapture,
     LoopbackDevice,
 )
+from .translation import (
+    DEFAULT_SHUTDOWN_GRACE_S,
+    OllamaTranslator,
+    TranslationConfig,
+    TranslationQueue,
+    Translator,
+)
 
 logger = logging.getLogger("stt_worker.session")
 
 EventSink = Callable[[str, dict[str, Any]], None]
 EngineFactory = Callable[[str], Any]
 AudioFactory = Callable[[LoopbackDevice], Any]
+TranslatorFactory = Callable[[TranslationConfig], Translator]
 
 
 class SessionBusyError(RuntimeError):
@@ -45,6 +53,9 @@ class RealtimeSession:
         engine_factory: EngineFactory,
         audio_factory: AudioFactory,
         emit_event: EventSink,
+        translation: TranslationConfig | None = None,
+        translator_factory: TranslatorFactory | None = None,
+        translation_shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S,
     ) -> None:
         self.session_id = session_id
         self.device = device
@@ -52,6 +63,10 @@ class RealtimeSession:
         self._engine_factory = engine_factory
         self._audio_factory = audio_factory
         self._emit_event = emit_event
+        self.translation_config = translation
+        self._translator_factory = translator_factory
+        self._translation_shutdown_grace_s = translation_shutdown_grace_s
+        self._translation_queue: TranslationQueue | None = None
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self.started = False
@@ -105,75 +120,122 @@ class RealtimeSession:
                 },
             )
         elif kind == "final":
+            data: dict[str, Any] = {
+                "sessionId": self.session_id,
+                "utteranceId": event["utteranceId"],
+                "text": event["text"],
+            }
+            language = event.get("language")
+            if isinstance(language, str) and language.strip():
+                data["language"] = language.strip().lower()
             self._emit_event(
                 "subtitle.final",
+                data,
+            )
+            queue = self._translation_queue
+            if queue is not None:
+                queue.submit(
+                    data["utteranceId"],
+                    data["text"],
+                    data.get("language") or self.language,
+                )
+
+    def _start_translation_queue(self) -> TranslationQueue | None:
+        config = self.translation_config
+        if config is None or not config.enabled:
+            return None
+        try:
+            translator = (
+                self._translator_factory(config)
+                if self._translator_factory is not None
+                else OllamaTranslator(url=config.url)
+            )
+            queue = TranslationQueue(
+                session_id=self.session_id,
+                config=config,
+                translator=translator,
+                emit_event=self._emit_event,
+                shutdown_grace_s=self._translation_shutdown_grace_s,
+            )
+            queue.start()
+            self._translation_queue = queue
+            return queue
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("session %s failed to start translation", self.session_id)
+            self._emit_event(
+                "translation.error",
                 {
                     "sessionId": self.session_id,
-                    "utteranceId": event["utteranceId"],
-                    "text": event["text"],
+                    "utteranceId": None,
+                    "code": "translation_failed",
+                    "message": f"failed to start translation: {type(exc).__name__}: {exc}",
+                    "retryable": False,
                 },
             )
+            return None
+
+    def _finish_translation(self) -> None:
+        queue = self._translation_queue
+        self._translation_queue = None
+        if queue is None:
+            return
+        try:
+            queue.stop(self._translation_shutdown_grace_s)
+        except Exception:  # noqa: BLE001
+            logger.exception("session %s failed to stop translation cleanly", self.session_id)
 
     def _run(self) -> None:
-        engine = None
+        error: tuple[str, str] | None = None
         try:
             self._state("starting", detail="loading model and audio")
             engine = self._engine_factory(self.language)
-            if self._stop_event.is_set():
-                self._state("stopped")
-                return
-
-            with self._audio_factory(self.device) as audio:
-                if self._stop_event.is_set():
-                    self._state("stopped")
-                    return
-                self._state(
-                    "listening",
-                    device=self.device.name,
-                    language=self.language,
-                    asrDevice=getattr(engine, "device", None),
-                )
-                while not self._stop_event.is_set():
-                    chunk = audio.read_chunk()
-                    if chunk is None:
-                        # The endpoint is silent; loop back and re-check stop.
-                        continue
-                    if self._stop_event.is_set():
-                        break
-                    for event in engine.feed(chunk):
-                        self._emit_subtitle(event)
-                # Graceful stop: flush the active utterance before reporting stopped.
-                try:
-                    for event in engine.finish():
-                        self._emit_subtitle(event)
-                except Exception:  # noqa: BLE001
-                    logger.exception("failed to flush final subtitles on stop")
-
-            self._state("stopped")
+            if not self._stop_event.is_set():
+                with self._audio_factory(self.device) as audio:
+                    if not self._stop_event.is_set():
+                        self._state(
+                            "listening",
+                            device=self.device.name,
+                            language=self.language,
+                            asrDevice=getattr(engine, "device", None),
+                        )
+                        self._start_translation_queue()
+                        while not self._stop_event.is_set():
+                            chunk = audio.read_chunk()
+                            if chunk is None:
+                                # The endpoint is silent; loop back and re-check stop.
+                                continue
+                            if self._stop_event.is_set():
+                                break
+                            for event in engine.feed(chunk):
+                                self._emit_subtitle(event)
+                        # Graceful stop: flush active utterances before reporting stopped.
+                        try:
+                            for event in engine.finish():
+                                self._emit_subtitle(event)
+                        except Exception:  # noqa: BLE001
+                            logger.exception("failed to flush final subtitles on stop")
         except ModelUnavailableError as exc:
             logger.error("session %s model unavailable: %s", self.session_id, exc)
-            self._state(
-                "error",
-                error={"code": "model_unavailable", "message": str(exc)},
-            )
+            error = ("model_unavailable", str(exc))
         except DeviceUnavailableError as exc:
             logger.error("session %s audio device unavailable: %s", self.session_id, exc)
-            self._state(
-                "error",
-                error={"code": "audio_device_unavailable", "message": str(exc)},
-            )
+            error = ("audio_device_unavailable", str(exc))
         except CaptureError as exc:
             logger.error("session %s capture failed: %s", self.session_id, exc)
-            self._state(
-                "error",
-                error={"code": "audio_capture_failed", "message": str(exc)},
-            )
+            error = ("audio_capture_failed", str(exc))
         except Exception as exc:  # noqa: BLE001
             logger.exception("session %s failed unexpectedly", self.session_id)
+            error = ("internal_error", f"{type(exc).__name__}: {exc}")
+        finally:
+            self._finish_translation()
+
+        if error is not None:
             self._state(
                 "error",
-                error={"code": "internal_error", "message": f"{type(exc).__name__}: {exc}"},
+                error={"code": error[0], "message": error[1]},
             )
+        else:
+            self._state("stopped")
 
 
 class SessionManager:
@@ -185,10 +247,14 @@ class SessionManager:
         emit_event: EventSink,
         engine_factory: EngineFactory,
         audio_factory: AudioFactory = LoopbackCapture,
+        translator_factory: TranslatorFactory | None = None,
+        translation_shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S,
     ) -> None:
         self._emit_event = emit_event
         self._engine_factory = engine_factory
         self._audio_factory = audio_factory
+        self._translator_factory = translator_factory
+        self._translation_shutdown_grace_s = translation_shutdown_grace_s
         self._lock = threading.RLock()
         self._active: RealtimeSession | None = None
         self._next_id = 1
@@ -198,7 +264,13 @@ class SessionManager:
         with self._lock:
             return self._active
 
-    def create_session(self, device: LoopbackDevice, language: str) -> RealtimeSession:
+    def create_session(
+        self,
+        device: LoopbackDevice,
+        language: str,
+        *,
+        translation: TranslationConfig | None = None,
+    ) -> RealtimeSession:
         """Create (but do not start) a session; rejects while another is alive."""
 
         with self._lock:
@@ -216,6 +288,9 @@ class SessionManager:
                 engine_factory=self._engine_factory,
                 audio_factory=self._audio_factory,
                 emit_event=self._emit_event,
+                translation=translation,
+                translator_factory=self._translator_factory,
+                translation_shutdown_grace_s=self._translation_shutdown_grace_s,
             )
             self._active = session
             return session

@@ -19,6 +19,7 @@ from .audio import (
 from .languages import (
     UnsupportedLanguageError,
     list_languages,
+    list_target_languages,
     normalize_language,
 )
 from .protocol import (
@@ -38,6 +39,14 @@ from .session import (
     SessionBusyError,
     SessionManager,
     SessionStopTimeoutError,
+)
+from .translation import (
+    OllamaTranslator,
+    TranslationConfigError,
+    TranslationError,
+    default_ollama_url,
+    normalize_ollama_url,
+    parse_translation_config,
 )
 
 MethodHandler = Callable[[dict[str, Any]], Any]
@@ -64,18 +73,25 @@ class Worker:
         session_manager: Any | None = None,
         device_lister: Callable[[], list] | None = None,
         device_selector: Callable[..., Any] | None = None,
+        translator_factory: Callable[[Any], Any] | None = None,
+        translation_model_lister: Callable[[str], list[dict[str, Any]]] | None = None,
     ) -> None:
         self._stop_requested = False
         self._after_response: Callable[[], None] | None = None
         self._event_sink: Callable[[str, dict[str, Any]], None] | None = None
         self._device_lister = device_lister or list_loopback_devices
         self._device_selector = device_selector or select_loopback_device
+        self._translation_model_lister = (
+            translation_model_lister
+            or (lambda url: OllamaTranslator(url=url).list_models())
+        )
 
         if session_manager is None:
             runtime = WhisperRuntime()
             session_manager = SessionManager(
                 emit_event=self._emit_event,
                 engine_factory=lambda language: _create_whisper_engine(runtime, language),
+                translator_factory=translator_factory,
             )
         self._session_manager = session_manager
 
@@ -83,6 +99,7 @@ class Worker:
             "ping": self.ping,
             "capabilities": self.capabilities,
             "audio.listDevices": self.audio_list_devices,
+            "translation.listModels": self.translation_list_models,
             "session.start": self.session_start,
             "session.stop": self.session_stop,
             "shutdown": self.shutdown,
@@ -114,6 +131,7 @@ class Worker:
         }
 
     def capabilities(self, _params: dict[str, Any]) -> dict[str, Any]:
+        ollama_url = default_ollama_url()
         return {
             "protocol": PROTOCOL_VERSION,
             "workerVersion": __version__,
@@ -128,12 +146,17 @@ class Worker:
                     "defaultLanguage": "auto",
                 },
                 "translation": {
-                    "status": "planned",
+                    "status": "available",
+                    "defaultEngine": "ollama",
+                    "defaultUrl": ollama_url,
+                    "defaultTargetLanguage": "auto",
+                    "targetLanguages": list_target_languages(),
                     "engines": [
                         {
                             "id": "ollama",
                             "label": "Ollama 大模型翻译",
-                            "status": "planned",
+                            "status": "available",
+                            "defaultUrl": ollama_url,
                         },
                         {
                             "id": "local",
@@ -144,6 +167,36 @@ class Worker:
                 },
             },
         }
+
+    def translation_list_models(self, params: dict[str, Any]) -> dict[str, Any]:
+        raw_url = params.get("url")
+        if raw_url is not None and not isinstance(raw_url, str):
+            raise WorkerError(ErrorCode.INVALID_PARAMS, "url must be a string")
+        try:
+            url = normalize_ollama_url(raw_url) if raw_url is not None else default_ollama_url()
+        except TranslationConfigError as exc:
+            raise WorkerError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
+        try:
+            models = self._translation_model_lister(url)
+        except TranslationError as exc:
+            return {
+                "available": False,
+                "url": url,
+                "models": [],
+                "error": {"code": exc.code, "message": str(exc)},
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("translation.listModels failed")
+            return {
+                "available": False,
+                "url": url,
+                "models": [],
+                "error": {
+                    "code": "translation_failed",
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+            }
+        return {"available": True, "url": url, "models": models}
 
     def ping(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -172,6 +225,13 @@ class Worker:
         except UnsupportedLanguageError as exc:
             raise WorkerError(ErrorCode.UNSUPPORTED_LANGUAGE, str(exc)) from exc
 
+        try:
+            translation = parse_translation_config(params.get("translation"))
+        except UnsupportedLanguageError as exc:
+            raise WorkerError(ErrorCode.UNSUPPORTED_LANGUAGE, str(exc)) from exc
+        except TranslationConfigError as exc:
+            raise WorkerError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
+
         raw_index = params.get("deviceIndex")
         raw_name = params.get("deviceName")
         if raw_index is not None and (
@@ -189,7 +249,12 @@ class Worker:
             raise WorkerError(ErrorCode.INTERNAL_ERROR, str(exc)) from exc
 
         try:
-            session = self._session_manager.create_session(device, language)
+            if translation is None:
+                session = self._session_manager.create_session(device, language)
+            else:
+                session = self._session_manager.create_session(
+                    device, language, translation=translation
+                )
         except SessionBusyError as exc:
             raise WorkerError(ErrorCode.SESSION_BUSY, str(exc)) from exc
 

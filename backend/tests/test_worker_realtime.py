@@ -5,6 +5,7 @@ import pytest
 from stt_worker.audio import DeviceUnavailableError, LoopbackDevice
 from stt_worker.protocol import ErrorCode, Request, WorkerError
 from stt_worker.session import SessionBusyError, SessionStopTimeoutError
+from stt_worker.translation import TranslationConfig, TranslationUnavailableError
 from stt_worker.worker import Worker
 
 PHONE = LoopbackDevice(
@@ -31,12 +32,14 @@ class FakeManager:
         self.stop_error = stop_error
         self.created = []
         self.stop_calls = []
+        self.translations = []
 
-    def create_session(self, device, language):
+    def create_session(self, device, language, *, translation=None):
         if self.busy:
             raise SessionBusyError("already running")
         session = FakeSession(f"s{len(self.created) + 1}")
         self.created.append((device, language, session))
+        self.translations.append(translation)
         return session
 
     def stop(self, timeout=5.0):
@@ -59,12 +62,14 @@ class FakeSelector:
         raise DeviceUnavailableError("loopback device not found")
 
 
-def make_worker(manager=None, selector=None):
+def make_worker(manager=None, selector=None, *, model_lister=None, translator_factory=None):
     events = []
     worker = Worker(
         session_manager=manager or FakeManager(),
         device_lister=lambda: [PHONE, OTHER],
         device_selector=selector or FakeSelector(),
+        translation_model_lister=model_lister,
+        translator_factory=translator_factory,
     )
     worker.set_event_sink(lambda name, data: events.append((name, data)))
     return worker, events
@@ -85,7 +90,22 @@ def test_audio_list_devices_and_capabilities() -> None:
     assert asr["status"] == "available"
     assert asr["model"] == "large-v3-turbo"
     assert {item["code"] for item in asr["languages"]} >= {"auto", "zh", "en", "ja", "ko"}
-    assert caps["engines"]["translation"]["status"] == "planned"
+    translation = caps["engines"]["translation"]
+    assert translation["status"] == "available"
+    assert translation["defaultEngine"] == "ollama"
+    assert translation["defaultTargetLanguage"] == "auto"
+    assert translation["defaultUrl"].startswith("http://")
+    assert {item["code"] for item in translation["targetLanguages"]} >= {
+        "auto",
+        "zh",
+        "en",
+        "ja",
+        "ko",
+    }
+    assert {item["id"]: item["status"] for item in translation["engines"]} == {
+        "ollama": "available",
+        "local": "planned",
+    }
 
 
 def test_session_start_response_then_deferred_thread_start() -> None:
@@ -162,3 +182,95 @@ def test_shutdown_stops_active_session_then_requests_exit() -> None:
     assert result == {"stopping": True}
     assert worker.stop_requested is True
     assert len(manager.stop_calls) == 1
+
+
+def test_translation_list_models_available_unavailable_and_validation() -> None:
+    calls = []
+
+    def lister(url: str):
+        calls.append(url)
+        return [{"name": "llama3.2:3b", "sizeBytes": 123, "modifiedAt": "2026-01-01"}]
+
+    worker, _ = make_worker(model_lister=lister)
+    result = request(worker, "translation.listModels")
+    assert result["available"] is True
+    assert result["models"] == [
+        {"name": "llama3.2:3b", "sizeBytes": 123, "modifiedAt": "2026-01-01"}
+    ]
+    assert result["url"].startswith("http://")
+    assert calls == [result["url"]]
+
+    result = request(worker, "translation.listModels", {"url": "http://127.0.0.1:9999/"})
+    assert result["url"] == "http://127.0.0.1:9999"
+    assert calls[-1] == "http://127.0.0.1:9999"
+
+    def unavailable(url: str):
+        raise TranslationUnavailableError("ollama is down")
+
+    worker_down, _ = make_worker(model_lister=unavailable)
+    result = request(worker_down, "translation.listModels")
+    assert result["available"] is False
+    assert result["models"] == []
+    assert result["error"] == {
+        "code": "translation_unavailable",
+        "message": "ollama is down",
+    }
+
+    worker_bad, _ = make_worker()
+    with pytest.raises(WorkerError) as exc:
+        request(worker_bad, "translation.listModels", {"url": "ftp://127.0.0.1:11434"})
+    assert exc.value.code == ErrorCode.INVALID_PARAMS
+    with pytest.raises(WorkerError) as exc:
+        request(worker_bad, "translation.listModels", {"url": 42})
+    assert exc.value.code == ErrorCode.INVALID_PARAMS
+
+
+def test_session_start_passes_translation_config() -> None:
+    manager = FakeManager()
+    worker, _ = make_worker(manager)
+    result = request(
+        worker,
+        "session.start",
+        {
+            "language": "auto",
+            "translation": {
+                "enabled": True,
+                "engine": "ollama",
+                "model": " llama3.2:3b ",
+                "targetLanguage": "JA",
+                "url": "http://127.0.0.1:9999/",
+            },
+        },
+    )
+    assert result == {"accepted": True, "sessionId": "s1", "state": "starting"}
+    config = manager.translations[0]
+    assert isinstance(config, TranslationConfig)
+    assert config.enabled is True
+    assert config.engine == "ollama"
+    assert config.model == "llama3.2:3b"
+    assert config.target_language == "ja"
+    assert config.url == "http://127.0.0.1:9999"
+
+    disabled_manager = FakeManager()
+    worker, _ = make_worker(disabled_manager)
+    request(worker, "session.start", {"translation": {"enabled": False, "model": "m"}})
+    assert disabled_manager.translations[0] is None
+
+
+def test_session_start_translation_validation_errors() -> None:
+    manager = FakeManager()
+    worker, _ = make_worker(manager)
+    with pytest.raises(WorkerError) as exc:
+        request(worker, "session.start", {"translation": {"targetLanguage": "xx"}})
+    assert exc.value.code == ErrorCode.UNSUPPORTED_LANGUAGE
+    for bad in (
+        "not-an-object",
+        {"enabled": "yes"},
+        {"engine": "local"},
+        {"model": 5},
+        {"url": "ftp://127.0.0.1"},
+    ):
+        with pytest.raises(WorkerError) as exc:
+            request(worker, "session.start", {"translation": bad})
+        assert exc.value.code == ErrorCode.INVALID_PARAMS
+    assert manager.created == []

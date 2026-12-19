@@ -1,9 +1,11 @@
-# 阶段 B/C 实验与验收：实时抓音与双引擎对比
+# 阶段 B/C/D 实验与验收：实时抓音、双引擎对比与翻译
 
 本目录是阶段 B 的可复现实验代码，不是正式产品代码。完整结论与数据见
 [../docs/STT_ENGINE_COMPARISON.md](../docs/STT_ENGINE_COMPARISON.md)。
 阶段 C 另加了正式 worker 的无 UI 验收客户端与检查脚本，记录见
 [../docs/PHASE_C_VERIFICATION.md](../docs/PHASE_C_VERIFICATION.md)。
+阶段 D 加了文本级真实 Ollama 翻译探针与 console 翻译参数，记录见
+[../docs/PHASE_D_VERIFICATION.md](../docs/PHASE_D_VERIFICATION.md)。
 
 ## ⚠ 测试音频安全规则
 
@@ -33,9 +35,10 @@
 | `run_engine.py` | 以模拟实时或真实 loopback 方式运行一个引擎，保存事件与资源数据到 `data/runs/` |
 | `evaluate.py` | 准确率（CER/WER）、首个 partial 延迟、final 完成延迟、稳定性指标；写 `data/runs/summary.json` |
 | `cuda_bootstrap.py` | 将本机已有 torch/lib 的 CUDA DLL 目录加入当前进程搜索路径（不拷贝、不装系统组件） |
-| `realtime_console.py` | **阶段 C**：无 UI 验收客户端——启动正式 `python -m stt_worker`，可选播放 TTS 到耳机，打印 `session.state`/partial/final；支持静音 soak、RSS 采样与 JSON 输出 |
+| `realtime_console.py` | **阶段 C/D**：无 UI 验收客户端——启动正式 `python -m stt_worker`，可选播放 TTS 到耳机，打印 `session.state`/partial/final；`--translate-to`/`--ollama-model` 可启用翻译并打印 `translation.final`/`translation.error`；支持静音 soak、RSS 采样与 JSON 输出 |
 | `play_fixture.py` | **阶段 C**：把中文/英文 fixture 播放到耳机，供 C++ `--realtime-probe` 验收配合（白名单同样只允许耳机） |
 | `phase_c_checks.py` | **阶段 C**：无声协议/生命周期检查（busy、停止、重启、shutdown during session、模型缺失） |
+| `translate_probe.py` | **阶段 D**：文本级真实 Ollama 冒烟——假音频/假 ASR → 正式 `SessionManager`/翻译队列 → 真实 Ollama（不播放声音、不使用真实采集/Whisper）；默认 `llama3.2:3b`，支持冷/热/缺失模型/不可达路径 |
 
 所有测试素材与结果在 `data/` 下（已 gitignore），不进入仓库。
 
@@ -123,6 +126,32 @@ uv run python experiments/realtime_console.py --language zh --seconds 600 `
 
 **C++ 事件探针**（开发用；只允许耳机端点）：先启动 exe 的 `--realtime-probe --language zh --seconds 58`，看到 `state=listening` 后另开终端运行 `uv run python experiments/play_fixture.py --fixture zh`；它会打印 `REALTIME_PROBE_OK finals=… partials=…`。
 在 PowerShell 中用 `Start-Process ... -RedirectStandardOutput <file> -RedirectStandardError <file>` 捕获 GUI 子系统的输出最可靠（直接管道可能截断）。完整示例见 [../docs/PHASE_C_VERIFICATION.md](../docs/PHASE_C_VERIFICATION.md)。
+
+## 阶段 D（翻译后端）验收命令
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+
+# 1) 真实 Ollama 热态冒烟：zh->en + en->zh，各 3 句；不播放声音
+uv run python experiments/translate_probe.py --model llama3.2:3b
+
+# 2) 冷启动对比（会停止本机已加载的 llama3.2:3b）
+ollama stop llama3.2:3b
+uv run python experiments/translate_probe.py --model llama3.2:3b `
+    --out data/runs/phase_d_translate_probe_cold_llama32_3b.json
+
+# 3) 故障路径：模型不存在 / Ollama 地址不可达
+uv run python experiments/translate_probe.py --model llama3.2:3b-missing --scenario zh-en `
+    --out data/runs/phase_d_translate_probe_missing_model.json
+uv run python experiments/translate_probe.py --url http://127.0.0.1:1 --scenario zh-en
+
+# 4) 正式 worker 静音会话 + 翻译配置（不播放音频）
+uv run python experiments/realtime_console.py --language zh --seconds 3 `
+    --translate-to auto --ollama-model llama3.2:3b `
+    --out data/runs/phase_d_silent_console.json
+```
+
+说明：`realtime_console.py --translate-to auto --ollama-model <model> --play <fixture>` 也能做真实环路+翻译，但会播放音频，**只允许耳机端点且需用户同意**；阶段 D 本轮未运行该组合。`translate_probe.py` 不打开真实音频设备，不会出声。
 
 ## 引擎配置摘要
 

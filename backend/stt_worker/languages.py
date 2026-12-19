@@ -35,6 +35,7 @@ LANGUAGES: tuple[Language, ...] = (
 )
 
 DEFAULT_LANGUAGE = "auto"
+DEFAULT_TARGET_LANGUAGE = "auto"
 _BY_CODE = {language.code: language for language in LANGUAGES}
 
 
@@ -71,3 +72,43 @@ def list_languages() -> list[dict[str, str]]:
 
 def language_codes() -> list[str]:
     return [language.code for language in LANGUAGES]
+
+
+def normalize_target_language(code: object) -> str:
+    """Validate a translation target code.
+
+    ``"auto"`` (or empty) means the built-in Chinese/English auto pairing;
+    every other non-auto recognition language is also a valid explicit target.
+    """
+
+    return normalize_language(code)
+
+
+def list_target_languages() -> list[dict[str, str]]:
+    targets: list[dict[str, str]] = [
+        {"code": DEFAULT_TARGET_LANGUAGE, "label": "自动（中↔英）"}
+    ]
+    targets.extend(
+        {"code": language.code, "label": language.label}
+        for language in LANGUAGES
+        if language.code != "auto"
+    )
+    return targets
+
+
+def resolve_target_language(source_language: str, target_language: str) -> str | None:
+    """Resolve the effective target for one utterance.
+
+    Explicit targets always win. ``auto`` only defines Chinese↔English pairing;
+    other source languages return ``None`` and require an explicit target.
+    """
+
+    target = (target_language or DEFAULT_TARGET_LANGUAGE).strip().lower()
+    if target != "auto":
+        return target
+    source = (source_language or "").strip().lower()
+    if source == "zh":
+        return "en"
+    if source == "en":
+        return "zh"
+    return None

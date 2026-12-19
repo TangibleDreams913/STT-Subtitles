@@ -13,6 +13,7 @@ from stt_worker.session import (
     SessionManager,
     SessionStopTimeoutError,
 )
+from stt_worker.translation import TranslationConfig, TranslationUnavailableError
 
 DEVICE = LoopbackDevice(
     index=1, name="Fake Loopback (test only)", sample_rate=16000, channels=1, is_default=True
@@ -80,11 +81,20 @@ class FakeAudio:
         self.closed = True
 
 
-def make_manager(collector: EventCollector, engine_factory, audio_factory=None) -> SessionManager:
+def make_manager(
+    collector: EventCollector,
+    engine_factory,
+    audio_factory=None,
+    *,
+    translator_factory=None,
+    translation_shutdown_grace_s: float = 0.2,
+) -> SessionManager:
     return SessionManager(
         emit_event=collector.emit,
         engine_factory=engine_factory,
         audio_factory=audio_factory or (lambda device: FakeAudio()),
+        translator_factory=translator_factory,
+        translation_shutdown_grace_s=translation_shutdown_grace_s,
     )
 
 
@@ -217,3 +227,186 @@ def test_stop_timeout_then_cleanup() -> None:
     manager.stop(timeout=2.0)
     assert manager.active is None
     assert session.is_alive() is False
+
+
+class FakeTranslator:
+    def __init__(self, *, delay: float = 0.0, error: Exception | None = None) -> None:
+        self.delay = delay
+        self.error = error
+        self.calls: list[dict] = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def translate(self, text, *, source_language, target_language, model):
+        self.calls.append(
+            {
+                "text": text,
+                "source_language": source_language,
+                "target_language": target_language,
+                "model": model,
+            }
+        )
+        self.started.set()
+        if self.delay:
+            self.release.wait(self.delay)
+        if self.error is not None:
+            raise self.error
+        return f"{target_language}: {text}"
+
+
+def translation_config(
+    *,
+    model: str = "fake-model",
+    target: str = "auto",
+) -> TranslationConfig:
+    return TranslationConfig(
+        enabled=True,
+        engine="ollama",
+        model=model,
+        target_language=target,
+        url="http://127.0.0.1:11434",
+    )
+
+
+def test_translation_runs_after_final_and_before_stopped() -> None:
+    collector = EventCollector()
+    translator = FakeTranslator()
+    engine = FakeEngine(
+        [[{"type": "final", "utteranceId": "u1", "text": "你好世界", "language": "zh"}]]
+    )
+    manager = make_manager(
+        collector,
+        lambda language: engine,
+        translator_factory=lambda config: translator,
+    )
+    session = manager.create_session(DEVICE, "auto", translation=translation_config())
+    session.start()
+    translation = collector.wait_for(lambda item: item[0] == "translation.final")
+    assert manager.stop(timeout=3.0) is True
+    collector.wait_for(lambda item: item[0] == "session.state" and item[1]["state"] == "stopped")
+
+    events = collector.snapshot()
+    names = [name for name, _ in events]
+    final_index = names.index("subtitle.final")
+    translation_index = names.index("translation.final")
+    stopped_index = max(i for i, item in enumerate(events) if item[0] == "session.state" and item[1]["state"] == "stopped")
+    assert final_index < translation_index < stopped_index
+    final = events[final_index][1]
+    assert final["language"] == "zh"
+    translated = translation[1]
+    assert {
+        "sessionId": "s1",
+        "utteranceId": "u1",
+        "sourceLanguage": "zh",
+        "targetLanguage": "en",
+        "text": "en: 你好世界",
+        "engine": "ollama",
+        "model": "fake-model",
+        "cached": False,
+    }.items() <= translated.items()
+    for timing_key in ("latencyMs", "queueWaitMs", "serviceMs"):
+        assert isinstance(translated[timing_key], int) and translated[timing_key] >= 0
+    assert translator.calls == [
+        {
+            "text": "你好世界",
+            "source_language": "zh",
+            "target_language": "en",
+            "model": "fake-model",
+        }
+    ]
+    assert not any(name == "translation.error" for name, _ in events)
+
+
+def test_translation_failure_is_not_fatal_to_session() -> None:
+    collector = EventCollector()
+    translator = FakeTranslator(error=TranslationUnavailableError("ollama is down"))
+    engine = FakeEngine(
+        [[{"type": "final", "utteranceId": "u1", "text": "hello", "language": "en"}]]
+    )
+    manager = make_manager(
+        collector,
+        lambda language: engine,
+        translator_factory=lambda config: translator,
+    )
+    session = manager.create_session(DEVICE, "auto", translation=translation_config(target="zh"))
+    session.start()
+    error = collector.wait_for(lambda item: item[0] == "translation.error", timeout=5.0)
+    assert error[1]["utteranceId"] == "u1"
+    assert error[1]["code"] == "translation_unavailable"
+    assert error[1]["retryable"] is True
+    assert len(translator.calls) == 2
+    assert manager.stop(timeout=3.0) is True
+    events = collector.snapshot()
+    assert any(name == "subtitle.final" and data["text"] == "hello" for name, data in events)
+    assert not any(name == "session.state" and data.get("state") == "error" for name, data in events)
+    assert any(name == "session.state" and data.get("state") == "stopped" for name, data in events)
+
+
+def test_missing_translation_model_reports_session_level_error_only() -> None:
+    collector = EventCollector()
+    translator = FakeTranslator()
+    engine = FakeEngine(
+        [[{"type": "final", "utteranceId": "u1", "text": "hello", "language": "en"}]]
+    )
+    manager = make_manager(
+        collector,
+        lambda language: engine,
+        translator_factory=lambda config: translator,
+    )
+    session = manager.create_session(
+        DEVICE, "auto", translation=translation_config(model="", target="zh")
+    )
+    session.start()
+    error = collector.wait_for(lambda item: item[0] == "translation.error")
+    collector.wait_for(
+        lambda item: item[0] == "subtitle.final" and item[1]["utteranceId"] == "u1"
+    )
+    assert error[1]["utteranceId"] is None
+    assert error[1]["code"] == "translation_model_required"
+    assert error[1]["retryable"] is False
+    assert translator.calls == []
+    assert manager.stop(timeout=3.0) is True
+    assert any(
+        name == "subtitle.final" and data["utteranceId"] == "u1"
+        for name, data in collector.snapshot()
+    )
+
+
+def test_stop_is_bounded_while_translation_is_in_flight() -> None:
+    collector = EventCollector()
+    translator = FakeTranslator(delay=2.0)
+    engine = FakeEngine(
+        [[{"type": "final", "utteranceId": "u1", "text": "hello", "language": "en"}]]
+    )
+    manager = make_manager(
+        collector,
+        lambda language: engine,
+        translator_factory=lambda config: translator,
+        translation_shutdown_grace_s=0.1,
+    )
+    session = manager.create_session(DEVICE, "auto", translation=translation_config(target="zh"))
+    session.start()
+    assert translator.started.wait(timeout=2.0)
+    started = time.monotonic()
+    assert manager.stop(timeout=2.0) is True
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.5
+    assert session.is_alive() is False
+    collector.wait_for(lambda item: item[0] == "session.state" and item[1]["state"] == "stopped")
+    translator.release.set()
+    time.sleep(0.1)
+    assert not any(name == "translation.final" for name, _ in collector.snapshot())
+
+
+def test_final_language_is_optional_and_not_emitted_when_unknown() -> None:
+    collector = EventCollector()
+    engine = FakeEngine(
+        [[{"type": "final", "utteranceId": "u1", "text": "no language", "language": " ja "}]]
+    )
+    manager = make_manager(collector, lambda language: engine)
+    session = manager.create_session(DEVICE, "auto")
+    session.start()
+    final = collector.wait_for(lambda item: item[0] == "subtitle.final")
+    assert final[1]["language"] == "ja"
+    assert not any(name == "translation.final" for name, _ in collector.snapshot())
+    assert manager.stop(timeout=3.0) is True

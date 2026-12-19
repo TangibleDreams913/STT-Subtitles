@@ -1,4 +1,4 @@
-"""Headless acceptance client for the production realtime sidecar (Phase C).
+"""Headless acceptance client for the production realtime sidecar (Phase C/D).
 
 Starts ``python -m stt_worker``, selects the user's headphones loopback
 endpoint (2- Realtek(R) Audio; hard-coded safety allow-list), starts a session,
@@ -12,6 +12,10 @@ Examples:
 
     # play zh fixture on headphones, capture it back through loopback
     uv run python experiments/realtime_console.py --language zh --play data/samples/zh_mixed.wav
+
+    # same, with Ollama translation of final subtitles
+    uv run python experiments/realtime_console.py --language zh --play data/samples/zh_mixed.wav \
+        --translate-to auto --ollama-model llama3.2:3b
 """
 
 from __future__ import annotations
@@ -221,7 +225,20 @@ def main() -> int:
     parser.add_argument("--out", default=None, help="optional JSON file for events/summary")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--no-require-finals", action="store_true")
+    parser.add_argument(
+        "--translate-to",
+        default=None,
+        help="enable translation: target language code, 'auto' (zh<->en), or 'off'",
+    )
+    parser.add_argument("--ollama-model", default=None, help="Ollama model when translating")
+    parser.add_argument("--ollama-url", default=None, help="Ollama base URL override")
+    parser.add_argument(
+        "--require-translations",
+        action="store_true",
+        help="exit 4 when translation is enabled but no translation.final arrives",
+    )
     args = parser.parse_args()
+    translation_enabled = args.translate_to is not None and args.translate_to.lower() != "off"
 
     play_path = Path(args.play).resolve() if args.play else None
     if play_path is not None and not play_path.is_file():
@@ -248,6 +265,8 @@ def main() -> int:
     playback_start_mono = None
     final_count = 0
     partial_count = 0
+    translation_count = 0
+    translation_error_count = 0
     start_rss = None
     peak_rss = None
     rss_timeline: list[dict] = []
@@ -262,11 +281,27 @@ def main() -> int:
         rss_timeline.append({"mono": time.monotonic(), "mb": round(start_rss / 1048576, 1)})
         last_rss_sample = time.monotonic()
 
-        result = client.request(
-            "session.start",
-            {"deviceIndex": device["index"], "deviceName": device["name"], "language": args.language},
-            timeout=15,
-        )
+        start_params: dict[str, Any] = {
+            "deviceIndex": device["index"],
+            "deviceName": device["name"],
+            "language": args.language,
+        }
+        if translation_enabled:
+            translation_params: dict[str, Any] = {
+                "enabled": True,
+                "engine": "ollama",
+                "model": args.ollama_model or "",
+                "targetLanguage": args.translate_to,
+            }
+            if args.ollama_url:
+                translation_params["url"] = args.ollama_url
+            start_params["translation"] = translation_params
+            print(
+                f"[console] translation -> {args.translate_to} model={args.ollama_model or '(none)'} "
+                f"url={args.ollama_url or 'default'}",
+                flush=True,
+            )
+        result = client.request("session.start", start_params, timeout=15)
         session_id = result["sessionId"]
         print(f"[console] session.start -> {session_id} state={result['state']}", flush=True)
 
@@ -334,6 +369,22 @@ def main() -> int:
             elif name == "subtitle.final":
                 final_count += 1
                 print(f"[final u={data.get('utteranceId')}] {data.get('text')}", flush=True)
+            elif name == "translation.final":
+                translation_count += 1
+                cached = " cached" if data.get("cached") else ""
+                print(
+                    f"[translation u={data.get('utteranceId')} "
+                    f"{data.get('sourceLanguage')}->{data.get('targetLanguage')} "
+                    f"{data.get('latencyMs')}ms{cached}] {data.get('text')}",
+                    flush=True,
+                )
+            elif name == "translation.error":
+                translation_error_count += 1
+                print(
+                    f"[translation.error u={data.get('utteranceId')}] "
+                    f"{data.get('code')}: {data.get('message')}",
+                    flush=True,
+                )
             else:
                 if args.verbose:
                     print(f"[event] {name} {data}", flush=True)
@@ -359,6 +410,25 @@ def main() -> int:
                     if name == "session.state" and data.get("state") == "stopped":
                         print(f"[state] stopped", flush=True)
                         break
+                    if name == "subtitle.final":
+                        final_count += 1
+                        print(f"[final u={data.get('utteranceId')}] {data.get('text')}", flush=True)
+                    elif name == "translation.final":
+                        translation_count += 1
+                        cached = " cached" if data.get("cached") else ""
+                        print(
+                            f"[translation u={data.get('utteranceId')} "
+                            f"{data.get('sourceLanguage')}->{data.get('targetLanguage')} "
+                            f"{data.get('latencyMs')}ms{cached}] {data.get('text')}",
+                            flush=True,
+                        )
+                    elif name == "translation.error":
+                        translation_error_count += 1
+                        print(
+                            f"[translation.error u={data.get('utteranceId')}] "
+                            f"{data.get('code')}: {data.get('message')}",
+                            flush=True,
+                        )
             except (TimeoutError, WorkerGoneError):
                 pass
             client.request("shutdown", timeout=10)
@@ -398,7 +468,7 @@ def main() -> int:
             }
         )
     summary = {
-        "phase": "C",
+        "phase": "D" if translation_enabled else "C",
         "language": args.language,
         "play": str(play_path) if play_path else None,
         "duration": duration,
@@ -410,6 +480,13 @@ def main() -> int:
         ),
         "finals": final_count,
         "partials": partial_count,
+        "translation": {
+            "enabled": translation_enabled,
+            "target": args.translate_to if translation_enabled else None,
+            "model": args.ollama_model if translation_enabled else None,
+            "finals": translation_count,
+            "errors": translation_error_count,
+        },
         "worker_rss_start_mb": round((start_rss or 0) / 1048576, 1),
         "worker_rss_peak_mb": round((peak_rss or 0) / 1048576, 1),
         "exit_code": client.proc.returncode,
@@ -429,6 +506,12 @@ def main() -> int:
 
     print(
         f"[console] finals={final_count} partials={partial_count} "
+        + (
+            f"translations={translation_count} translation_errors={translation_error_count} "
+            if translation_enabled
+            else ""
+        )
+        +
         f"rss_start={summary['worker_rss_start_mb']}MB rss_peak={summary['worker_rss_peak_mb']}MB "
         f"exit={client.proc.returncode}",
         flush=True,
@@ -438,6 +521,9 @@ def main() -> int:
     if play_path is not None and final_count == 0 and not args.no_require_finals:
         print("[console] ERROR: playback produced no final subtitles", file=sys.stderr)
         return 3
+    if translation_enabled and args.require_translations and translation_count == 0:
+        print("[console] ERROR: translation enabled but no translation.final arrived", file=sys.stderr)
+        return 4
     print("CONSOLE_OK")
     return 0
 
