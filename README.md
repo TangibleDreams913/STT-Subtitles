@@ -4,7 +4,7 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 
 > **方向已于 2026-12-19 修订**：本项目的目标是——实时抓取电脑正在播放的声音，在本机做语音识别，并在置顶悬浮窗中显示字幕；首版包含实时中英双语字幕，语言架构支持扩展到中英之外。此前“把文件批量转成可编辑/可导出字幕”的路线**暂缓**，相关框架代码保留。
 >
-> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」、阶段 D「实时翻译（后端）」已完成。** 用户正在负责 QML 视觉/页面/图标改造（已换成通用 `Icon` + SVG 资源）；实时 UI 接线、悬浮窗、设置持久化与安装包尚未完成。
+> **当前状态：阶段 0「框架」、阶段 A「需求基线」、阶段 B「引擎实测对比」、阶段 C「实时核心管线」、阶段 D「实时翻译（后端）」已完成；`WorkerClient` 的实时主流程 typed QML 桥接也已实现。** 用户正在负责 QML 视觉/页面/图标改造（已换成通用 `Icon` + SVG 资源）；QML 控件绑定、悬浮窗、设置持久化与安装包尚未完成。
 > 需求基线见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，实测报告见 [docs/STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)，阶段 C 验收见 [docs/PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)，阶段 D 验收见 [docs/PHASE_D_VERIFICATION.md](docs/PHASE_D_VERIFICATION.md)。
 
 ![UI 试验：侧边栏 + 顶部栏 + Loader 页面](docs/screenshots/ui-sidebar-topbar.png)
@@ -30,10 +30,11 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 - **正式 sidecar 实时识别（无 UI）**：`audio.listDevices` 枚举 WASAPI loopback 输出设备；`session.start` / `session.stop` 管理单会话；事件 `session.state`、`subtitle.partial`、`subtitle.final`；GPU 优先、CPU 回退；静音不产字且可及时停止；模型常驻复用。
 - **实时翻译后端（无 UI）**：`translation.listModels` 查询 Ollama 已装模型；`session.start.translation` 开启翻译；事件 `translation.final` / `translation.error`；Ollama 不可达/模型不存在只报非致命错误，原文与识别不中断。真实 `llama3.2:3b` 中→英/英→中已通过，见 [阶段 D 验收](docs/PHASE_D_VERIFICATION.md)。
 - **无 UI 验收客户端**：`experiments/realtime_console.py` 启动正式 worker，可选通过耳机播放 TTS 样音并环回抓取，实时打印字幕；已跑通中文与英文。
-- **C++ 探针**：`--realtime-probe --language zh --seconds 58` 经正式 `WorkerClient` 收到会话与字幕事件（只允许耳机端点）；QML/typed 绑定留到阶段 E。
+- **C++ 探针**：`--realtime-probe --language zh --seconds 58` 经正式 `WorkerClient` 收到会话与字幕事件（只允许耳机端点）；QML 侧使用下面的 typed API。
+- **QML↔后端实时桥接（`WorkerClient`）**：QML 现有的 `worker` 对象新增 `devices / languages / translationTargets / translationModels`、对应 `selected*Row`、`translationEnabled`、`sessionState / isRunning / canStart / canStop / partialText / captions`、`sessionError* / translationError*`，以及 `refreshOptions / refreshDevices / refreshTranslationModels / startSession / stopSession / clearCaptions`。字段、状态机与 QML 绑定示例见 [docs/UI_BRIDGE.md](docs/UI_BRIDGE.md)。**QML 控件尚未绑定**（由用户改；本轮未改 QML）。
 - **UI 试验版（Loader 动态加载）**：主窗口改为侧边栏（实时字幕/历史记录/设置）+ 顶部栏 + `Loader` 异步页面；三个页面是用户向的静态视觉稿，切换时顶栏标题与侧栏高亮联动；侧栏底部只显示语音识别就绪状态。
 - 开发用 `--smoke-test`、`--screenshot <path>`；`run.ps1` 构建/启动链路不变。
-- 自动化测试：**pytest 53 项**（阶段 C 29 + 阶段 D 新增 24）、Qt Test 1 项；真实环路/翻译/静音/重启/错误/10 分钟 soak 见验收文档。
+- 自动化测试：**pytest 53 项**（阶段 C 29 + 阶段 D 新增 24）、Qt Test **3 项**（`tst_jsonlineparser`、`tst_workerclient_realtime`、可选真实 sidecar `tst_workerclient_live`，默认跳过）；真实环路/翻译/静音/重启/错误/10 分钟 soak 见验收文档。
 
 **还没有**：悬浮字幕窗、正式控制/设置界面（QML 仍由用户改造中，页面还是静态稿）、实时 UI 接线、设置持久化、安装包；本地专用翻译引擎、`translation.retry`、日/韩质量验证也未做。Ollama 翻译后端本身已可用（无 UI）。
 
@@ -69,7 +70,7 @@ Windows 本地**实时系统音频悬浮字幕**工具（开发中）。
 | 桌面外壳与界面 | C++20 + Qt 6.10.2（Qt Quick / QML；`QQuickStyle::setStyle("Basic")`）；UI 试验：侧栏/顶栏/Loader 占位页 | 正式页面与悬浮窗（无边框/置顶/点击穿透）；QtMultimedia 已安装，当前未使用 |
 | 构建 | CMake 3.30.5 + Ninja 1.12.1 + MSVC 2022 x64 | 安装包（阶段 F） |
 | Python sidecar | Python 3.12 + uv；已实现 loopback 采集、Whisper 实时识别、会话管理、Ollama 翻译（`audio/asr_whisper/session/languages/translation`）；阶段 B 实验依赖仍在 `pyproject.toml` | 阶段 E UI 接线；打包前再拆分生产/实验依赖 |
-| 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1）；`audio.listDevices`、`translation.listModels`、`session.start/stop`、`session.state`、`subtitle.partial/final`、`translation.final/error` 已实现 | typed QML 绑定（阶段 E） |
+| 通信 | `QProcess` + stdin/stdout 按行 UTF-8 JSON（协议 v1）；`audio.listDevices`、`translation.listModels`、`session.start/stop`、`session.state`、`subtitle.partial/final`、`translation.final/error` 已实现；`WorkerClient` 暴露实时主流程 typed QML API | QML 控件绑定（由用户接线）；悬浮窗联动 |
 | 识别 | **已选并接入 Whisper 路线**：`faster-whisper large-v3-turbo` + Silero VAD，CUDA float16 / CPU int8 回退；模型在 `data/models/`（gitignore） | 术语提示/partial 体验优化；日/韩样音质量验证 |
 | 翻译 | **后端已实现**：Ollama（本机 `127.0.0.1:11434`，标准库 HTTP，90s 超时）；只翻 final、FIFO 队列、去重、重试、失败降级；`llama3.2:3b` 真实冒烟通过 | UI 接线、`translation.retry`、会话内切模型/目标、本地专用引擎预留、日/韩质量验证 |
 
@@ -90,7 +91,7 @@ STT Subtitles/
 │  ├─ main.cpp               QML 启动、--smoke-test、--screenshot、生命周期接线
 │  └─ worker/
 │     ├─ JsonLineParser.*    增量按行分帧（支持任意分片、CRLF、UTF-8）
-│     └─ WorkerClient.*      QProcess 管理、请求 id/超时、事件、状态属性
+│     └─ WorkerClient.*      QProcess 管理、通用请求/事件 + 实时主流程 typed QML API
 ├─ qml/
 │  ├─ Main.qml               UI 试验：侧边栏 + 顶部栏 + Loader 动态加载
 │  ├─ theme/Theme.qml        中性主题 token（等你定配色）
@@ -110,7 +111,9 @@ STT Subtitles/
 ├─ experiments/              阶段 B 对比 + 阶段 C 验收客户端/检查（详见其 README）
 ├─ tests/
 │  ├─ CMakeLists.txt
-│  └─ tst_jsonlineparser.cpp Qt Test（5 个用例）
+│  ├─ tst_jsonlineparser.cpp Qt Test（5 个用例）
+│  ├─ tst_workerclient_realtime.cpp  桥接单测（6 个场景，假后端）
+│  └─ tst_workerclient_live.cpp      可选真实 sidecar 选项加载（STT_LIVE_BRIDGE_TEST=1）
 ├─ scripts/
 │  ├─ build.ps1              加载 VS 开发环境 → CMake configure → Ninja 构建
 │  └─ run.ps1                加 Qt DLL 搜索路径、设 STT_WORKER_PYTHON、启动程序
@@ -243,7 +246,7 @@ $env:QT_FORCE_STDERR_LOGGING = "1"
 
 ## 已知限制
 
-- 正式 QML 界面/悬浮窗/翻译 UI/设置/安装包尚未实现；实时识别与翻译目前通过 sidecar + 无 UI 客户端/C++ 探针/探针脚本验收，还没有接入主窗口（QML 由用户改造中）。
+- 正式 QML 界面/悬浮窗/翻译 UI/设置/安装包尚未实现；`WorkerClient` typed 桥接与后端已就绪，但 QML 开始/停止/设备/语言/翻译/字幕控件尚未绑定（QML 由用户改造中）；实时识别与翻译目前通过 sidecar + 无 UI 客户端/C++ 探针/探针脚本验收。
 - 识别已选定 Whisper 并接入正式 sidecar；延迟/准确率仍主要基于小规模清晰 TTS 样音，真实噪声/会议素材未测。
 - 多语言：你已选日语、韩语为优先扩展语言；需求与设计不限于中英；本轮仅实测中英，日/韩未测。
 - 只验证了 dev 构建；`release` preset 已配置但本阶段未验收。
@@ -264,6 +267,7 @@ $env:QT_FORCE_STDERR_LOGGING = "1"
 - [STT_ENGINE_COMPARISON.md](docs/STT_ENGINE_COMPARISON.md)：阶段 B 实测报告（含推荐与待决定项）
 - [PHASE_C_VERIFICATION.md](docs/PHASE_C_VERIFICATION.md)：阶段 C 验收记录、命令、数据与已知问题
 - [PHASE_D_VERIFICATION.md](docs/PHASE_D_VERIFICATION.md)：阶段 D 翻译后端验收记录、真实探针数据、故障路径与限制
+- [UI_BRIDGE.md](docs/UI_BRIDGE.md)：`WorkerClient` 实时主流程 QML API（属性/方法/状态机/绑定示例）
 - [ROADMAP.md](docs/ROADMAP.md)：阶段 B–F、语言路线与待决定事项
 - [experiments/README.md](experiments/README.md)：阶段 B 实验代码、复现步骤与安全规则
 

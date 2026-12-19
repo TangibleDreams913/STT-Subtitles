@@ -27,7 +27,7 @@
                          │                                 ▼
                          │                       translation.final / error
                          ▼                                 ▼
-                       C++ WorkerClient（eventReceived）
+                       C++ WorkerClient（通用 request/event + 实时 typed QML API）
                                           │
                              阶段 E：QML 悬浮窗（尚未实现；当前 QML 为用户在改的静态页面）
 ```
@@ -102,14 +102,14 @@
 
 ## 4. C++ / QML 侧
 
-- **WorkerClient**（不变的主体）：QProcess 启动 sidecar、请求 id/超时、`responseReceived`/`eventReceived`/`requestFailed`、日志转发、状态属性；`shutdown()` 同步兜底。阶段 C 的 new methods/events 通过现有通用接口透传。
+- **WorkerClient**：QProcess 启动 sidecar、请求 id/超时、`responseReceived`/`eventReceived`/`requestFailed`、日志转发、状态属性；`shutdown()` 同步兜底。阶段 C/D 的协议仍通过通用 `request()` 透传；在既有对象上新增了**实时主流程的 typed QML API**（`devices/languages/translationTargets/translationModels`、`selected*Row`、`translationEnabled`、`sessionState/isRunning/canStart/canStop`、`partialText/captions`、`sessionError*/translationError*`、`refreshOptions/refreshDevices/refreshTranslationModels/startSession/stopSession/clearCaptions`）。QML 的 `worker` 对象不用改名；字段/状态机/绑定示例见 [UI_BRIDGE.md](UI_BRIDGE.md)。
 - **main.cpp 模式**：
   - `--smoke-test`：无窗口 ready→ping→pong→shutdown（框架回归）。
   - `--realtime-probe --language zh --seconds 58`：开发用 C++ 事件探针；仅接受 `扬声器 (2- Realtek(R) Audio)` 端点，`session.start`→打印事件→到时间 stop→`REALTIME_PROBE_OK finals=… partials=…`。播放由 `experiments/play_fixture.py` 驱动。非正式产品 UI。
   - 默认：加载中性 QML 主窗口（未接实时功能）。
   - `--screenshot`：开发截图。
 - **QML（UI 试验版）**：按用户要求先暂停后续阶段，参照 TrashGo 改成 `qml/Main.qml` 的侧边栏（240px）+ 顶部栏（80px）+ `Loader` 异步动态加载页面；新增 `qml/components/{SidebarButton,Icon,WaveMark}.qml` 与 `qml/pages/{LivePage,HistoryPage,SettingsPage}.qml`。通用图标封装 `Icon.qml` 用 `Image` + `ColorOverlay`，`Icon.name` 直接对应 `assets/icons/<name>.svg`（CMake 注册为 `qrc:/icons/<name>.svg`，无映射表）。页面为静态视觉稿：参考 GarbagePage 的半透明卡片 + 主渐变 + 内嵌面板层次，只放用户向内容，不显示 worker/协议/引擎/页面文件名等工程信息；侧栏底部只留语音识别就绪状态。配色仍为中性 `Theme.qml` token；最终视觉由用户决定。尚未加 TrashGo 的 ripple/Toast/自定义字体/主题切换；实时控制与设置尚未接入。
-- **typed bridge / QML 实时绑定**：留到后续 UI 阶段；当前仅 C++ probe 验证事件通路，主窗口还未接实时会话。
+- **QML 控件绑定**：桥接层（typed API）已就绪并有 Qt Test（6 场景假后端 + 可选真实 sidecar 选项加载）；但 `qml/` 控件尚未绑定开始/停止、设备/语言/翻译/模型、字幕列表——由用户自行改 QML。桥接只扩展 `WorkerClient`，未新增 context property；`main.cpp` 未改。
 
 ## 5. 阶段 B 实验（保留）
 
@@ -127,10 +127,10 @@ STT Subtitles/
 │                                      translation, cuda_runtime, protocol, worker, __main__
 ├─ backend/tests/                      pytest 53 项（阶段 C 29 + 阶段 D 24）
 ├─ experiments/                        阶段 B 对比 + 阶段 C 验收 + 阶段 D 翻译探针
-├─ tests/                              Qt Test（JsonLineParser）
+├─ tests/                              Qt Test：JsonLineParser + WorkerClient 实时桥接单测（6 场景）+ 可选 live
 ├─ scripts/build.ps1, run.ps1          构建/运行
 ├─ docs/REQUIREMENTS.md, ARCHITECTURE.md, IPC_PROTOCOL.md, ROADMAP.md,
-│      STT_ENGINE_COMPARISON.md, PHASE_C_VERIFICATION.md, PHASE_D_VERIFICATION.md
+│      STT_ENGINE_COMPARISON.md, PHASE_C_VERIFICATION.md, PHASE_D_VERIFICATION.md, UI_BRIDGE.md
 ├─ data/models, data/samples, data/runs（gitignore）
 └─ build/, .venv/（gitignore）
 ```
